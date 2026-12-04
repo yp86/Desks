@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="OfficeTitle" xml:space="preserve"><value>Desks · 사무실</value></data>
+  <data name="OpeningOffice" xml:space="preserve"><value>사무실을 여는 중…</value></data>
+  <data name="OpenDesks" xml:space="preserve"><value>Desks 열기</value></data>
+  <data name="Office" xml:space="preserve"><value>사무실 전체</value></data>
+  <data name="ReloadScreen" xml:space="preserve"><value>화면 새로고침</value></data>
+  <data name="Restart" xml:space="preserve"><value>앱 재시작</value></data>
+  <data name="ShowBar" xml:space="preserve"><value>작업 미니바 표시</value></data>
+  <data name="PinBar" xml:space="preserve"><value>미니바 항상 위에 표시</value></data>
+  <data name="Sound" xml:space="preserve"><value>알림 효과음</value></data>
+  <data name="StartSound" xml:space="preserve"><value>실행 시작음</value></data>
+  <data name="Quit" xml:space="preserve"><value>Desks 종료</value></data>
+  <data name="MissingFolder" xml:space="preserve"><value>프로젝트 폴더에서 Desks.cmd를 열어 주세요.</value></data>
+  <data name="NoNode" xml:space="preserve"><value>Node.js를 실행할 수 없어요.</value></data>
+  <data name="HideToTray" xml:space="preserve"><value>트레이로 최소화</value></data>
+  <data name="OpenError" xml:space="preserve"><value>Desks를 열 수 없어요</value></data>
+  <data name="ManualRestart" xml:space="preserve"><value>별도 콘솔에서 서버를 실행 중이에요. 변경 사항을 적용하려면 그 콘솔에서 Ctrl+C로 서버를 종료한 뒤 Desks를 종료하고 Desks.cmd를 다시 열어 주세요.</value></data>
+  <data name="ConfirmRestart" xml:space="preserve"><value>Desks를 재시작해서 변경 사항을 적용할까요? 실행 중인 AI 작업은 중단돼요.</value></data>
+  <data name="RestartError" xml:space="preserve"><value>재시작을 준비할 수 없어요</value></data>
+  <data name="ConfirmQuit" xml:space="preserve"><value>Desks를 종료할까요? 실행 중인 AI 작업도 중단돼요.</value></data>
+  <data name="Closing" xml:space="preserve"><value>종료 중 · Desks</value></data>
+  <data name="ClosingNotebooks" xml:space="preserve"><value>공책을 정리하고 있어요…</value></data>
+  <data name="BarTitle" xml:space="preserve"><value>Desks 작업 미니바</value></data>
+  <data name="Unread" xml:space="preserve"><value>새 변화</value></data>
+  <data name="ProgressList" xml:space="preserve"><value>진행 상황 목록</value></data>
+  <data name="BarUnread" xml:space="preserve"><value>작업 미니바 · 새 변화</value></data>
+  <data name="Bar" xml:space="preserve"><value>작업 미니바</value></data>
+  <data name="Collapse" xml:space="preserve"><value>작업 목록 접기</value></data>
+  <data name="Expand" xml:space="preserve"><value>작업 목록 펼치기</value></data>
+  <data name="TaskCountOne" xml:space="preserve"><value>작업 {0}건</value></data>
+  <data name="TaskCountOther" xml:space="preserve"><value>작업 {0}건</value></data>
+  <data name="NoOpenTasks" xml:space="preserve"><value>미완료 작업 없음</value></data>
+  <data name="LoadingTasks" xml:space="preserve"><value>작업 불러오는 중…</value></data>
+</root>

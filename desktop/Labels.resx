@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype"><value>text/microsoft-resx</value></resheader>
+  <resheader name="version"><value>2.0</value></resheader>
+  <resheader name="reader"><value>System.Resources.ResXResourceReader, System.Windows.Forms</value></resheader>
+  <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
+  <data name="OfficeTitle" xml:space="preserve"><value>Desks · Office</value></data>
+  <data name="OpeningOffice" xml:space="preserve"><value>Opening the office…</value></data>
+  <data name="OpenDesks" xml:space="preserve"><value>Open Desks</value></data>
+  <data name="Office" xml:space="preserve"><value>Office overview</value></data>
+  <data name="ReloadScreen" xml:space="preserve"><value>Reload screen</value></data>
+  <data name="Restart" xml:space="preserve"><value>Restart app</value></data>
+  <data name="ShowBar" xml:space="preserve"><value>Show task minibar</value></data>
+  <data name="PinBar" xml:space="preserve"><value>Keep minibar on top</value></data>
+  <data name="Sound" xml:space="preserve"><value>Notification sounds</value></data>
+  <data name="StartSound" xml:space="preserve"><value>Play a sound when work starts</value></data>
+  <data name="Quit" xml:space="preserve"><value>Quit Desks</value></data>
+  <data name="MissingFolder" xml:space="preserve"><value>Please open Desks.cmd from the project folder.</value></data>
+  <data name="NoNode" xml:space="preserve"><value>Could not start Node.js.</value></data>
+  <data name="HideToTray" xml:space="preserve"><value>Minimize to tray</value></data>
+  <data name="OpenError" xml:space="preserve"><value>Could not open Desks</value></data>
+  <data name="ManualRestart" xml:space="preserve"><value>The server is running in a separate console. To apply your changes, stop the server with Ctrl+C in that console, quit Desks, then open Desks.cmd again.</value></data>
+  <data name="ConfirmRestart" xml:space="preserve"><value>Restart Desks to apply your changes? Running AI tasks will stop.</value></data>
+  <data name="RestartError" xml:space="preserve"><value>Could not prepare to restart</value></data>
+  <data name="ConfirmQuit" xml:space="preserve"><value>Quit Desks? Running AI tasks will stop.</value></data>
+  <data name="Closing" xml:space="preserve"><value>Closing · Desks</value></data>
+  <data name="ClosingNotebooks" xml:space="preserve"><value>Closing your notebooks…</value></data>
+  <data name="BarTitle" xml:space="preserve"><value>Desks task minibar</value></data>
+  <data name="Unread" xml:space="preserve"><value>New activity</value></data>
+  <data name="ProgressList" xml:space="preserve"><value>Task progress</value></data>
+  <data name="BarUnread" xml:space="preserve"><value>Task minibar · New activity</value></data>
+  <data name="Bar" xml:space="preserve"><value>Task minibar</value></data>
+  <data name="Collapse" xml:space="preserve"><value>Collapse task list</value></data>
+  <data name="Expand" xml:space="preserve"><value>Expand task list</value></data>
+  <data name="TaskCountOne" xml:space="preserve"><value>{0} task</value></data>
+  <data name="TaskCountOther" xml:space="preserve"><value>{0} tasks</value></data>
+  <data name="NoOpenTasks" xml:space="preserve"><value>No unfinished tasks</value></data>
+  <data name="LoadingTasks" xml:space="preserve"><value>Loading tasks…</value></data>
+</root>

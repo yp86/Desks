@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title data-i18n="Desks · 작업 책상">Desks · 작업 책상</title>
+  <link rel="icon" href="/favicon.ico">
+  <link rel="preload" href="/fonts/PretendardVariable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/seat-corrections.js"></script>
+  <script type="module" blocking="render" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#workspace" data-i18n="작업 화면으로 이동">작업 화면으로 이동</a>
+  <div class="shell">
+    <aside>
+      <header class="brand"><i class="brand-mark" aria-hidden="true"></i><span class="wordmark">Desks</span></header>
+      <div class="side-title"><h2 data-i18n="프로젝트">프로젝트</h2><button id="toggleNav" aria-expanded="false" data-i18n="목록">목록</button><button id="addProject" class="icon-button" aria-label="프로젝트 만들기" data-i18n-aria-label="프로젝트 만들기" title="프로젝트 만들기" data-i18n-title="프로젝트 만들기"><i class="icon i-plus" aria-hidden="true"></i></button></div>
+      <nav id="navigation" aria-label="프로젝트와 작업 목록" data-i18n-aria-label="프로젝트와 작업 목록"></nav>
+      <section class="connections"><h2 data-i18n="AI 연결">AI 연결</h2><div id="providers"></div><div class="connection-tools"><button id="extensionsButton" class="text-button" title="Desks 설정" data-i18n-title="Desks 설정"><i class="icon i-gear" aria-hidden="true"></i> <span data-i18n="설정">설정</span></button><button id="reprobe" class="text-button" data-i18n="연결 다시 확인">연결 다시 확인</button><button id="notifications" class="text-button" data-i18n="알림 켜기">알림 켜기</button></div><p id="offline" class="form-hint" role="status" hidden></p></section>
+    </aside>
+    <main id="workspace" tabindex="-1">
+      <div id="deskContent">
+        <div class="startup-screen" role="status">
+          <img src="/brand/startup.png" width="640" height="400" alt="">
+          <p data-i18n="책상을 불러오는 중…">책상을 불러오는 중…</p>
+        </div>
+      </div>
+      <section id="activityPane" hidden aria-label="실행 상세" data-i18n-aria-label="실행 상세"><header><strong id="activityTitle"></strong><button data-action="closeOutput" class="small" data-i18n="닫기">닫기</button></header>
+        <details id="runUsage" hidden><summary></summary><ol></ol></details><pre tabindex="0"></pre></section>
+      <form id="composer" hidden aria-label="공책 채팅" data-i18n-aria-label="공책 채팅">
+        <div id="decisionPrompt"></div><div id="chips"></div>
+        <div id="skillStatus" role="status"></div>
+        <div id="skillOptions" role="listbox" aria-label="스킬 후보" data-i18n-aria-label="스킬 후보" hidden></div>
+        <textarea id="message" rows="2" maxlength="99000" aria-label="지시 내용" data-i18n-aria-label="지시 내용" aria-autocomplete="list" aria-controls="skillOptions"></textarea>
+        <div class="compose-tools"><label class="attach" title="파일 첨부" data-i18n-title="파일 첨부"><i class="icon i-clip" aria-hidden="true"></i><input id="files" aria-label="파일 첨부" data-i18n-aria-label="파일 첨부" type="file" multiple></label>
+        <button type="button" id="modelButton" class="recipient"></button>
+        <button type="button" id="collaborationMode" popovertarget="consensusChoices" aria-labelledby="collaborationLabel" aria-describedby="modeDetail">
+          <img class="work-mode-icon" src="/brand/work-mode.svg" width="24" height="24" alt="">
+          <span id="collaborationLabel" data-i18n="작업 방식">작업 방식</span> <span aria-hidden="true">▾</span><span id="modeDetail" hidden></span>
+        </button>
+        <div id="consensusChoices" popover role="group" aria-label="작업 방식 선택" data-i18n-aria-label="작업 방식 선택">
+          <div class="work-mode-group" role="group" aria-labelledby="directionModeGroup">
+            <p id="directionModeGroup" data-i18n="방향 정하기">방향 정하기</p>
+            <button type="button" id="designMode" aria-pressed="false" aria-labelledby="jointChoiceLabel" aria-describedby="jointChoiceHint"><strong id="jointChoiceLabel" data-i18n="방향 비교">방향 비교</strong><small id="jointChoiceHint" data-i18n="두 AI의 생각을 비교해 방향을 잡아요.">두 AI의 생각을 비교해 방향을 잡아요.</small></button>
+          </div>
+          <div class="work-mode-group" role="group" aria-labelledby="designBuildModeGroup">
+            <p id="designBuildModeGroup" data-i18n="설계·구현하기">설계·구현하기</p>
+            <button type="button" id="planMode" aria-pressed="false" aria-labelledby="planChoiceLabel" aria-describedby="planChoiceHint"><strong id="planChoiceLabel" data-i18n="설계 합의">설계 합의</strong><small id="planChoiceHint" data-i18n="구현 전에 둘 다 동의한 설계안을 받아요.">구현 전에 둘 다 동의한 설계안을 받아요.</small></button>
+            <button type="button" id="buildMode" aria-labelledby="buildChoiceLabel" aria-describedby="buildChoiceHint"><strong id="buildChoiceLabel" data-i18n="구현 합의">구현 합의</strong><small id="buildChoiceHint" data-i18n="계획부터 코드 수정·검토까지 한 번에 맡겨요.">계획부터 코드 수정·검토까지 한 번에 맡겨요.</small></button>
+          </div>
+          <div class="work-mode-group" role="group" aria-labelledby="reviewModeGroup">
+            <p id="reviewModeGroup" data-i18n="리뷰받기">리뷰받기</p>
+            <button type="button" id="independentReviewMode" aria-pressed="false" aria-labelledby="independentReviewLabel" aria-describedby="independentReviewHint"><strong id="independentReviewLabel" data-i18n="독립 리뷰">독립 리뷰</strong><small id="independentReviewHint" data-i18n="담당 AI 한 명이 이전 리뷰 의견 없이 지정한 자료를 새로 검토해요.">담당 AI 한 명이 이전 리뷰 의견 없이 지정한 자료를 새로 검토해요.</small></button>
+            <button type="button" id="consensusReviewMode" aria-pressed="false" aria-labelledby="consensusReviewLabel" aria-describedby="consensusReviewHint"><strong id="consensusReviewLabel" data-i18n="합의 리뷰">합의 리뷰</strong><small id="consensusReviewHint" data-i18n="두 AI가 서로의 리뷰를 읽고, 쟁점별로 합의한 결론과 남은 이견을 알려줘요.">두 AI가 서로의 리뷰를 읽고, 쟁점별로 합의한 결론과 남은 이견을 알려줘요.</small></button>
+          </div>
+          <button type="button" id="clearCollaborationMode" hidden data-i18n="작업 방식 해제">작업 방식 해제</button>
+        </div>
+        <button type="button" id="consensusTurns" class="mode-toggle" title="누를 때마다 응답 턴 상한을 2, 4, 6턴으로 바꿔요" data-i18n-title="누를 때마다 응답 턴 상한을 2, 4, 6턴으로 바꿔요" hidden></button>
+        <label id="buildPlanChoice" hidden><input type="checkbox" id="buildPlanOnly"> <span data-i18n="계획 먼저 보기">계획 먼저 보기</span></label>
+        <span class="compose-space"></span><button type="button" id="halt" hidden data-i18n="정지">정지</button><button type="button" id="nextRun" hidden data-i18n="다음 차례에 보내기">다음 차례에 보내기</button><button type="button" id="replaceRun" hidden data-i18n="멈추고 이 지시로 계속">멈추고 이 지시로 계속</button>
+        <button type="submit" id="send" class="primary" data-i18n="보내기">보내기</button></div>
+        <div id="reviewSelection" hidden><small id="reviewSelectionSummary"></small><button type="button" id="editReviewSelection" class="text-button" data-i18n="검토 대상 변경">검토 대상 변경</button></div>
+        <small id="buildHint" hidden></small><button type="button" class="text-button" id="clearBuildReference" hidden data-i18n="이 참고를 빼고 새 요청 쓰기">이 참고를 빼고 새 요청 쓰기</button>
+      </form></main>
+  </div>
+  <dialog id="modal" aria-labelledby="modalTitle"><form id="dialogForm">
+    <header class="dialog-heading"><h2 id="modalTitle"></h2><button type="button" id="closeDialog" class="icon-button" aria-label="닫기" data-i18n-aria-label="닫기"><i class="icon i-x" aria-hidden="true"></i></button></header>
+    <div id="dialogContent"></div><p id="dialogError" role="alert" hidden></p>
+    <footer><button type="button" id="recordBack" class="secondary" hidden data-i18n="이전 기록으로">이전 기록으로</button><button type="button" id="dismiss" class="secondary" data-i18n="닫기">닫기</button><button type="submit" id="exportCopy" value="copy" class="secondary" hidden data-i18n="Markdown으로 복사">Markdown으로 복사</button><button type="submit" id="confirm" class="primary" data-i18n="저장">저장</button></footer>
+  </form></dialog>
+  <dialog id="extensions" aria-labelledby="extensionsTitle">
+    <header class="dialog-heading"><h2 id="extensionsTitle" data-i18n="Desks 설정">Desks 설정</h2><button type="button" id="extensionsClose" class="icon-button" aria-label="닫기" data-i18n-aria-label="닫기"><i class="icon i-x" aria-hidden="true"></i></button></header>
+    <div class="settings-tabs" role="tablist" aria-label="설정 종류" data-i18n-aria-label="설정 종류">
+      <button type="button" role="tab" id="extensionTab" aria-controls="extensionPanel" aria-selected="true" data-i18n="스킬·플러그인">스킬·플러그인</button>
+      <button type="button" role="tab" id="globalTab" aria-controls="globalPanel" aria-selected="false" tabindex="-1" data-i18n="Desks 전역 설정">Desks 전역 설정</button>
+      <button type="button" role="tab" id="shortcutTab" aria-controls="shortcutPanel" aria-selected="false" tabindex="-1" data-i18n="단축키">단축키</button>
+    </div>
+    <div role="tabpanel" id="shortcutPanel" aria-labelledby="shortcutTab" tabindex="0" hidden>
+      <p id="shortcutError" class="inventory-warning" role="alert" hidden></p>
+      <p id="shortcutEmpty" class="form-hint" data-i18n="아직 등록된 단축키가 없어요.">아직 등록된 단축키가 없어요.</p>
+      <div id="shortcutTable" class="table-scroll" hidden>
+        <table aria-labelledby="shortcutTab"><thead><tr><th scope="col" data-i18n="기능">기능</th><th scope="col" data-i18n="기본키">기본키</th><th scope="col" data-i18n="사용 화면">사용 화면</th></tr></thead><tbody id="shortcutList"></tbody></table>
+      </div>
+    </div>
+    <div role="tabpanel" id="globalPanel" aria-labelledby="globalTab" hidden>
+      <label class="field"><span id="displayLanguageLabel" data-i18n="표시 언어">표시 언어</span><select id="displayLanguage" aria-labelledby="displayLanguageLabel"></select></label>
+      <label class="field"><span id="newConversationProviderLabel" data-i18n="새 대화 기본 AI">새 대화 기본 AI</span>
+        <select id="newConversationProvider" aria-labelledby="newConversationProviderLabel"><option value="codex">Codex</option><option value="claude">Claude</option></select>
+      </label>
+      <p class="form-hint" id="conversationProviderFeedback" role="status"></p>
+      <h3 data-i18n="프로젝트 파일 열기">프로젝트 파일 열기</h3>
+      <label class="field"><span data-i18n="기본 (규칙이 없는 파일)">기본 (규칙이 없는 파일)</span>
+        <select id="markdownOpener">
+          <option value="desks" data-i18n="Desks 자체 뷰어">Desks 자체 뷰어</option>
+          <option value="vscode">VS Code</option>
+          <option value="chrome">Chrome</option>
+          <option value="system" data-i18n="Windows 기본 앱">Windows 기본 앱</option>
+        </select>
+      </label>
+      <ul id="fileOpenerRules"></ul>
+      <form id="fileOpenerForm" class="extension-actions">
+        <label class="field"><span data-i18n="확장자">확장자</span><input id="fileOpenerExtension" required maxlength="34" placeholder="*.cs" spellcheck="false" autocomplete="off"></label>
+        <label class="field"><span data-i18n="열 프로그램">열 프로그램</span><select id="fileOpenerApp"></select></label>
+        <button type="submit" class="secondary" data-i18n="규칙 추가">규칙 추가</button>
+      </form>
+      <p class="form-hint" id="markdownFeedback" role="status"></p>
+      <form id="globalForm">
+        <div class="extension-actions">
+          <label class="field"><span data-i18n="구현 합의 요약 모델">구현 합의 요약 모델</span><input id="summaryModel" list="summaryModels" required maxlength="128" spellcheck="false" autocomplete="off"></label>
+          <label class="field"><span data-i18n="요약 추론 강도">요약 추론 강도</span><select id="summaryEffort" required></select></label>
+        </div>
+        <datalist id="summaryModels"></datalist>
+        <p class="form-hint" data-i18n="모든 공책에서 새로 만드는 요약에 적용해요.">모든 공책에서 새로 만드는 요약에 적용해요.</p>
+        <button class="primary" type="submit" data-i18n="설정 저장">설정 저장</button><p id="globalFeedback" role="status"></p>
+      </form>
+    </div>
+    <div role="tabpanel" id="extensionPanel" aria-labelledby="extensionTab">
+    <div class="extension-actions extension-scope"><label class="field"><span data-i18n="설치 확인 환경">설치 확인 환경</span><select id="extensionScope"></select></label><button type="button" class="secondary" id="checkExtensions" data-i18n="설치 상태 확인">설치 상태 확인</button></div>
+    <div id="extensionActivity" role="status" class="form-hint"></div>
+    <section aria-labelledby="inventoryHeading">
+      <h3 id="inventoryHeading" data-i18n="저장된 설치 목록">저장된 설치 목록</h3>
+      <div id="extensionFeedback" role="status" class="form-hint"></div>
+      <div id="installedExtensions"></div>
+    </section>
+    <div class="extension-list-heading"><h3 data-i18n="필요 항목">필요 항목</h3><label><input type="checkbox" id="missingExtensions"><span data-i18n="설치 필요한 항목만">설치 필요한 항목만</span></label></div>
+    <ul id="extensionList"></ul>
+    <details id="extensionAdd"><summary data-i18n="필요 항목 추가">필요 항목 추가</summary>
+      <form id="extensionForm">
+        <div class="extension-actions"><label class="field">AI<select name="provider" aria-label="AI"><option value="codex">Codex</option><option value="claude">Claude</option></select></label><label class="field"><span data-i18n="종류">종류</span><select name="kind" aria-label="종류" data-i18n-aria-label="종류"><option value="skill" data-i18n="스킬">스킬</option><option value="plugin" data-i18n="플러그인">플러그인</option></select></label></div>
+        <label class="field" id="discoveryField" hidden><span data-i18n="조회된 설치 항목">조회된 설치 항목</span><select id="discoveredExtensions"></select></label>
+        <label class="field"><span data-i18n="식별자">식별자</span><input name="identifier" maxlength="256" required placeholder="설치 목록의 정확한 이름 또는 ID" data-i18n-placeholder="설치 목록의 정확한 이름 또는 ID"></label>
+        <label class="field"><span data-i18n="표시 이름 (선택)">표시 이름 (선택)</span><input name="name" maxlength="256"></label>
+        <label class="field"><span data-i18n="설치 출처 (선택)">설치 출처 (선택)</span><input name="source" type="url" maxlength="2048" placeholder="https://"></label>
+        <button class="primary" type="submit" data-i18n="목록에 추가">목록에 추가</button>
+      </form>
+    </details>
+    </div>
+  </dialog>
+  <dialog id="markdownPreview" aria-labelledby="markdownPreviewTitle">
+    <header class="dialog-heading"><h2 id="markdownPreviewTitle" data-i18n="파일 뷰어">파일 뷰어</h2><button type="button" id="closeMarkdownPreview" class="icon-button" aria-label="닫기" data-i18n-aria-label="닫기"><i class="icon i-x" aria-hidden="true"></i></button></header>
+    <iframe title="Markdown 문서" data-i18n-title="Markdown 문서" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"></iframe>
+  </dialog>
+  <div id="notice" role="status" aria-live="polite" hidden></div>
+  <div id="consensusLive" class="visually-hidden" role="status"></div>
+</body>
+</html>

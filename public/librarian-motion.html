@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title data-i18n="손 들기 비교 · Desks">손 들기 비교 · Desks</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="librarian-motion.css">
+  <script src="desk-actor.js" defer></script>
+  <script src="motion-language.js" defer></script>
+  <script src="librarian-motion.js" defer></script>
+</head>
+<body>
+  <main class="motion-study">
+    <h1 data-i18n="손 들기 비교">손 들기 비교</h1>
+    <p data-i18n="질문을 보내면 손을 들어요. 손을 올리는 도중에도 답변할 수 있어요.">질문을 보내면 손을 들어요. 손을 올리는 도중에도 답변할 수 있어요.</p>
+    <div class="tabletop studio">
+      <figure class="seat">
+        <div class="worker"><desk-actor id="study" aria-hidden="true"></desk-actor></div>
+        <figcaption data-i18n="매듭 사서">매듭 사서</figcaption>
+      </figure>
+      <figure class="seat">
+        <div class="worker claude" id="editor"><canvas width="384" height="384" aria-hidden="true"></canvas></div>
+        <figcaption id="peer-name" data-i18n="햇살 편집자 · Sunburst">햇살 편집자 · Sunburst</figcaption>
+      </figure>
+    </div>
+    <p><a id="other-study" href="?original" data-i18n="매듭 사서의 이전 동작과 비교">매듭 사서의 이전 동작과 비교</a></p>
+    <p><a href="paired-motion.html" data-i18n="새 타이핑과 손 들기 시제품 보기">새 타이핑과 손 들기 시제품 보기</a></p>
+    <div class="study-controls">
+      <button class="primary" id="ask" disabled data-i18n="질문 보내기">질문 보내기</button>
+      <button class="secondary" id="answer" disabled data-i18n="답변 보내기">답변 보내기</button>
+      <span id="status" role="status" data-i18n="그림을 여는 중…">그림을 여는 중…</span>
+    </div>
+  </main>
+</body>
+</html>

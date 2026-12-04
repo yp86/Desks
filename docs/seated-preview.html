@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>좌석 동작 미리보기 · Desks</title>
+<link rel="stylesheet" href="../public/style.css">
+<script src="../public/desk-actor.js"></script>
+<style>
+  main {max-width:800px;margin:6vh auto;padding:0 16px}
+  h1 {font-size:2rem;margin-bottom:16px}
+  .studio {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));padding:14px 6px;border-radius:12px;--scene-image:url('../public/scene/study-wide.webp')}
+  .studio .worker {width:100%}
+  select {margin:6px 0 10px}
+  label {width:min(85%,220px);font-weight:650;text-align:center}
+</style>
+<main><h1>좌석 동작 미리보기</h1><p><a id="language" href="?lang=en" lang="en">English</a></p><div class="studio"></div><p><a id="compare" href="../public/librarian-motion.html">매듭 사서 동작 비교</a></p></main>
+<template><div class="seat"><i class="worker" aria-hidden="true"><desk-actor></desk-actor></i><label><span></span><select></select></label></div></template>
+<script>
+const english=new URLSearchParams(location.search).get('lang')==='en';
+if(english){
+  document.documentElement.lang='en';
+  document.title='Seat motion preview · Desks';
+  document.querySelector('h1').textContent='Seat motion preview';
+  const language=document.querySelector('#language');
+  language.href='?lang=ko';
+  language.lang='ko';
+  language.textContent='한국어';
+  document.querySelector('#compare').textContent='Compare the librarian’s animations';
+}
+const labels=english
+  ? {idle:'Idle',ready:'Waiting for instructions',queued:'Queued',chat:'Chat',design:'Design',review:'Notebook review',projectReview:'Project review',implement:'Implementation',question:'Decision needed',stopped:'Stopped',error:'Error',done:'Complete'}
+  : {idle:'쉬는 중',ready:'지시 대기',queued:'실행 차례 대기',chat:'대화',design:'설계',review:'공책 리뷰',projectReview:'프로젝트 리뷰',implement:'구현',question:'결정 필요',stopped:'중단',error:'오류 확인',done:'완료'};
+const seats=[['codex',english?'Knot Librarian · Codex':'매듭 사서 · Codex','implement'],['claude',english?'Sunshine Editor · Claude':'햇살 편집자 · Claude','idle']];
+for(const [id,name,initial] of seats){
+  const seat=document.querySelector('template').content.cloneNode(true);
+  const actor=seat.querySelector('i'),select=seat.querySelector('select');
+  seat.querySelector('span').textContent=name;
+  for(const [value,title] of Object.entries(labels)) select.add(new Option(title,value));
+  select.value=initial;
+  function play(){
+    const motion=select.value;
+    actor.className='worker '+id+' '+motion;
+    actor.firstElementChild.play(id,motion);
+  }
+  select.addEventListener('change',play);
+  document.querySelector('.studio').append(seat);
+  play();
+}
+</script></html>

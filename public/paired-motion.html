@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title data-i18n="타이핑과 손 들기 · Desks">타이핑과 손 들기 · Desks</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="librarian-motion.css">
+  <script src="motion-language.js" defer></script>
+  <script src="paired-motion.js" defer></script>
+</head>
+<body>
+  <main class="motion-study">
+    <h1 data-i18n="타이핑과 손 들기">타이핑과 손 들기</h1>
+    <p data-i18n="질문을 보내면 두 사람이 손을 들어요. 답변을 보내면 키보드로 돌아가요.">질문을 보내면 두 사람이 손을 들어요. 답변을 보내면 키보드로 돌아가요.</p>
+    <div class="study-controls study-versions">
+      <label><span data-i18n="비교할 그림">비교할 그림</span>
+        <select id="version">
+          <option value="body" data-i18n="새 생성본 · 전신 동작">새 생성본 · 전신 동작</option>
+          <option value="original" data-i18n="기존 생성본 · 전체 프레임">기존 생성본 · 전체 프레임</option>
+          <option value="study" data-i18n="이전 시제품 · 손과 소매 합성">이전 시제품 · 손과 소매 합성</option>
+        </select>
+      </label>
+      <label><input id="backdrop" type="checkbox"> <span data-i18n="생성 배경까지 보기">생성 배경까지 보기</span></label>
+    </div>
+    <div class="tabletop studio">
+      <figure class="seat">
+        <div class="worker"><canvas width="384" height="384" data-character="codex" aria-hidden="true"></canvas></div>
+        <figcaption data-i18n="매듭 사서">매듭 사서</figcaption>
+      </figure>
+      <figure class="seat">
+        <div class="worker claude"><canvas width="384" height="384" data-character="claude" aria-hidden="true"></canvas></div>
+        <figcaption data-i18n="햇살 편집자">햇살 편집자</figcaption>
+      </figure>
+    </div>
+    <div class="study-controls">
+      <button class="primary" id="ask" disabled data-i18n="질문 보내기">질문 보내기</button>
+      <button class="secondary" id="answer" disabled data-i18n="답변 보내기">답변 보내기</button>
+      <span id="status" role="status" data-i18n="그림을 여는 중…">그림을 여는 중…</span>
+    </div>
+    <p><a href="editor-24.html" data-i18n="햇살 편집자 24fps와 투명 PNG 비교">햇살 편집자 24fps와 투명 PNG 비교</a></p>
+    <p><a href="librarian-motion.html" data-i18n="이전 손 들기 시제품 보기">이전 손 들기 시제품 보기</a></p>
+  </main>
+</body>
+</html>

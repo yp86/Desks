@@ -1,0 +1,33 @@
+.motion-study { max-width:720px; margin:clamp(32px,10vh,100px) auto; padding:0 18px; }
+.motion-study > p { margin:8px 0 22px; color:var(--muted); }
+.motion-study .studio { --scene-image:url('scene/study-wide.webp'); padding:20px 6px 12px; }
+.motion-study figure { margin:0; }
+.motion-study canvas { display:block; width:100%; height:100%; }
+.motion-study figcaption { padding:2px 10px; border-radius:4px; background:var(--paper); font-weight:650; }
+.study-controls { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-top:16px; }
+.study-controls button { padding:7px 12px; }
+.study-controls [role=status] { margin-left:auto; color:var(--muted); }
+.motion-study .study-versions { margin:12px 0; gap:16px; }
+.study-versions select { width:auto; }
+.study-versions input { width:auto; }
+.editor-trial .studio[data-surface="light"] { background:#fff8eb; }
+.editor-trial .studio[data-surface="dark"] { background:#23252b; }
+.editor-trial .seat .detail { width:100%; max-width:300px; height:auto; margin-top:6px; border:1px solid #948571; }
+.editor-trial .studio.hide-detail .detail { display:none; }
+
+#redrawStudy:has(#motionGrid:not([hidden])) { max-width:1120px; margin-block:32px; }
+#motionGrid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr)); gap:12px; }
+#motionGrid figure { min-width:0; border:1px solid #d6c8b7; border-radius:8px; background:#f1e9dc; overflow:hidden; }
+#motionGrid figcaption { border-radius:0; padding-block:6px; font-size:13px; }
+#motionGrid figcaption button { width:100%; padding:4px 6px; text-align:left; white-space:normal; }
+#motionGrid figcaption button[aria-pressed="true"] { background:var(--navy); color:white; }
+#correctionTools { min-width:0; margin:0 0 14px; padding:8px 12px; border:1px solid #d6c8b7; border-radius:8px; background:var(--paper); }
+#correctionHelp { flex-basis:100%; margin:0; }
+.correction-arrows { display:flex; gap:4px; }
+#correctionOffset { font-variant-numeric:tabular-nums; }
+.motion-tile { position:relative; width:min(100%,210px); aspect-ratio:1; margin-inline:auto; }
+.motion-tile::before,.motion-tile::after {
+  content:""; position:absolute; pointer-events:none; border-color:#006c89; border-style:dashed; border-width:0;
+}
+.motion-tile::before { inset:var(--anchor-y) 0 auto; border-top-width:1px; box-shadow:0 1px #fff9; }
+.motion-tile::after { inset:0 auto 0 var(--anchor-x); border-left-width:1px; box-shadow:1px 0 #fff9; }

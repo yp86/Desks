@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title data-i18n="전체 동작 비교 · Desks">전체 동작 비교 · Desks</title>
+<link rel="stylesheet" href="style.css"><link rel="stylesheet" href="librarian-motion.css">
+<main class="motion-study" id="redrawStudy">
+  <h1 data-i18n="전체 동작 비교">전체 동작 비교</h1>
+  <div class="study-controls study-versions">
+    <label><span data-i18n="캐릭터">캐릭터</span> <select id="who"><option value="codex" data-i18n="매듭 사서">매듭 사서</option><option value="claude" data-i18n="햇살 편집자">햇살 편집자</option></select></label>
+    <label><span data-i18n="보기">보기</span> <select id="view"><option value="single" data-i18n="동작별 버전 비교">동작별 버전 비교</option><option value="all" data-i18n="모든 동작 동시 재생">모든 동작 동시 재생</option></select></label>
+    <label id="shotChoice"><span data-i18n="동작">동작</span> <select id="shot"></select></label>
+    <label id="versionChoice" hidden><span data-i18n="버전">버전</span> <select id="version"><option value="v4" data-i18n="v4 · 16프레임">v4 · 16프레임</option><option value="seated" data-i18n="v1 · 8프레임">v1 · 8프레임</option></select></label>
+  </div>
+  <div id="singleStudy" class="studio">
+    <figure class="seat"><div class="worker"><canvas width="384" height="384"></canvas></div><figcaption data-i18n="v1 · 8프레임">v1 · 8프레임</figcaption></figure>
+    <figure class="seat"><div class="worker"><canvas width="384" height="384"></canvas></div><figcaption data-i18n="v4 · 16프레임">v4 · 16프레임</figcaption></figure>
+  </div>
+  <div class="study-controls">
+    <label><span data-i18n="재생 속도">재생 속도</span> <select id="speed"><option value="0.125" data-i18n="⅛배속">⅛배속</option><option value="0.25" data-i18n="¼배속">¼배속</option><option value="0.5" data-i18n="½배속">½배속</option><option value="1" selected data-i18n="1배속">1배속</option></select></label>
+    <button id="play" data-i18n="일시정지">일시정지</button><button id="again" data-i18n="처음부터">처음부터</button>
+    <button id="question" data-i18n="질문 보내기">질문 보내기</button><button id="answer" data-i18n="답변 보내기">답변 보내기</button>
+  </div>
+  <div class="study-controls"><label><span id="frameLabel" data-i18n="v4 프레임">v4 프레임</span> <input type="range" id="frame" min="1" max="16" value="1"></label> <output id="count"></output></div>
+  <p id="message" role="status"></p>
+  <p id="anchorLegend" data-i18n="기준선은 기본 대기 동작 첫 프레임의 상판 아래쪽과 중앙을 표시합니다." hidden>기준선은 기본 대기 동작 첫 프레임의 상판 아래쪽과 중앙을 표시합니다.</p>
+  <fieldset id="correctionTools" class="study-controls" aria-describedby="correctionHelp" disabled hidden>
+    <legend data-i18n="동작 위치 보정">동작 위치 보정</legend>
+    <p id="correctionHelp" data-i18n="동작을 선택한 뒤 방향키나 화살표 버튼으로 그림을 옮기세요.">동작을 선택한 뒤 방향키나 화살표 버튼으로 그림을 옮기세요.</p>
+    <div class="correction-arrows">
+      <button type="button" data-direction="ArrowLeft" aria-label="왼쪽으로 이동" data-i18n-aria-label="왼쪽으로 이동">←</button>
+      <button type="button" data-direction="ArrowUp" aria-label="위로 이동" data-i18n-aria-label="위로 이동">↑</button>
+      <button type="button" data-direction="ArrowDown" aria-label="아래로 이동" data-i18n-aria-label="아래로 이동">↓</button>
+      <button type="button" data-direction="ArrowRight" aria-label="오른쪽으로 이동" data-i18n-aria-label="오른쪽으로 이동">→</button>
+    </div>
+    <output id="correctionOffset"></output>
+    <button type="button" id="resetCorrection" data-i18n="이 동작 보정 초기화">이 동작 보정 초기화</button>
+    <button type="button" id="saveCorrection" data-i18n="이 동작 보정 저장">이 동작 보정 저장</button>
+    <span id="correctionStatus" role="status"></span>
+  </fieldset>
+  <div id="motionGrid" hidden></div>
+</main><script src="motion-language.js"></script>
+  <script src="seat-corrections.js"></script>
+  <script src="redraw.js"></script></html>

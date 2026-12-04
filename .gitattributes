@@ -1,0 +1,3 @@
+*.pdf binary
+/internal export-ignore
+/internal/** export-ignore

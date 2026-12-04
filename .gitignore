@@ -1,0 +1,21 @@
+# .NET 빌드 산출물 (npm start 시 자동 빌드)
+/desktop/bin/
+/desktop/obj/
+/desktop/.vs/
+*.user
+
+# 로컬 실행 데이터 (기본 위치는 %LOCALAPPDATA%\Desks)
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite.owner
+
+# 테스트·도구 산출물
+node_modules/
+.env.local
+*.log
+
+# OS
+Thumbs.db
+Desktop.ini
+.DS_Store
