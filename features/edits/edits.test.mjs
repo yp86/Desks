@@ -17,7 +17,7 @@ test('연속 교체와 삭제는 두 축의 줄 좌표로 구분한다', () => {
   assert.equal(unifiedDiff('x\n','x\ny\n',3,0), null);
 });
 
-// Same seeds and inputs as codex/rust-core. Expected digests recorded from main@55225f8.
+// Fixed seeds reproduce the inputs used to compute the expected digests.
 function generator(seed) {
   return n => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;

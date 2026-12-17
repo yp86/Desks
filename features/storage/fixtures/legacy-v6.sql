@@ -1,4 +1,4 @@
--- Synthetic notebooks created with the last Node.js Store on main (55225f8).
+-- Synthetic notebooks created with the legacy Node.js store.
 -- One project, a question and answer with an attachment and a saved diff, a
 -- linked decision, and a second notebook with both authors' design steps.
 -- The fixed workspace is a label only. No file operations target that path.
