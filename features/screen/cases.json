@@ -1,0 +1,28 @@
+{
+  "request": [
+    {"id": "ok", "input": {"status": 200, "data": {"result": 0}}, "expected": {"result": 0}},
+    {"id": "accepted", "input": {"status": 202, "data": {"result": {"pending": true}}}, "expected": {"result": {"pending": true}}},
+    {
+      "id": "conflict",
+      "input": {
+        "status": 409,
+        "data": {
+          "error": "changed",
+          "code": "revision",
+          "goalNotebookImpact": {
+            "count": 2
+          }
+        }
+      },
+      "expected": {
+        "error": "changed",
+        "code": "revision",
+        "goalNotebookImpact": {
+          "count": 2
+        }
+      }
+    },
+    {"id": "broken-error", "input": {"status": 500, "invalidJson": true}, "expected": {"error": "HTTP 500"}},
+    {"id": "offline", "input": {"status": null, "data": null}, "expected": {"error": "offline"}}
+  ]
+}

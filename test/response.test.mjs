@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canCompleteFileMention, createSkillMentions, fileMentionInput, fileMentionLabel, fileMentionLabelText, fileMentionsForPrompt, listBreak, progressText, promptBody, responseBody, tabEdit } from '../public/response.js';
-import { renderDocument } from '../document-preview.mjs';
-import { getLanguage, setLanguage } from '../public/i18n.js';
-import { consensusLabel, outcomeNames } from '../public/consensus-view.js';
+import { canCompleteFileMention, createSkillMentions, fileMentionInput, fileMentionLabel, fileMentionLabelText, fileMentionsForPrompt, listBreak, progressText, promptBody, responseBody, tabEdit } from '../generated/notebook/response.js';
+import { unit } from './fixtures/native-store.mjs';
+const renderDocument=(...args)=>unit('renderDocument',...args);
+import { getLanguage, setLanguage } from '../generated/language/i18n.js';
+import { consensusLabel, outcomeNames } from '../generated/consensus/consensus-view.js';
 
 test('파일 언급은 공백·괄호·구분 문자를 보존하고 원래 참고 폴더만 연다',()=>{
   const file={folder:'기획 | 초안',root:'D:\\문서 [기획]',path:'docs/검토 [1] ($test).md'};

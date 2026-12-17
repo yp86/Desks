@@ -1,0 +1,50 @@
+{
+  "summary": "분석 대상을 고정하고 근거가 있는 항목만 작업 방식에 반영해요.",
+  "dependsOn": ["protocol", "language", "notebook", "office"],
+  "adapters": [],
+  "tasks": {
+    "evidence": {
+      "title": "인용과 기존 결정",
+      "at": ["backend/Analysis.cs", "public static JObject Verify("],
+      "caller": ["features/patterns/backend/PatternJobs.cs", "PatternAnalysis.Verify("],
+      "example": ["patterns.test.mjs", "서로 다른 공책 세 권"],
+      "rule": "서로 다른 공책 수, 원문 인용, 기존 결정과의 중복을 순서대로 대조해요."
+    },
+    "stop": {
+      "title": "분석 중단과 재측정",
+      "at": ["backend/PatternJobs.cs", "public JObject PatternAction("],
+      "caller": ["features/api/backend/Commands.cs", "pool.PatternAction("],
+      "example": ["patterns.test.mjs", "프로젝트 결정과 겹치면"],
+      "rule": "중단한 분석의 뒤늦은 응답은 무시해요. 실패 시 직전 판본을 유지해요."
+    },
+    "freeze": {
+      "title": "근거 수집 시점",
+      "at": ["backend/Materials.cs", "public JObject WorkPatternMaterials("],
+      "example": ["test/server.test.mjs", "작업 방식 근거"],
+      "caller": ["features/patterns/backend/PatternJobs.cs", "store.WorkPatternMaterials("],
+      "rule": "분석 공책과 앱 안내를 제외하고 기록 순번으로 근거의 기준 시점을 고정해요."
+    },
+    "board": {
+      "title": "분석판과 편집 잠금",
+      "at": ["pattern-view.ts", "function workPatternAction("],
+      "example": ["test/browser.test.mjs", "작업 방식 화면은 진행 건수"],
+      "caller": ["features/screen/app.ts", "return workPatternAction(action,el)"],
+      "rule": "다른 공책으로 이동한 뒤에 도착한 분석 결과와 잠금 상태를 구분해요."
+    }
+  },
+  "regression": {
+    "test/server.test.mjs": ["작업 방식 근거", "작업 방식 재측정", "작업 방식 적용: 저장한"],
+    "test/cli.test.mjs": [
+      "두 CLI는 합의된", "작업 방식 프롬프트: 분석은", "작업 방식 프롬프트: 적용한", "작업 방식 프롬프트: 과거",
+      "작업 방식 프롬프트: 재사용"
+    ],
+    "test/store.test.mjs": [
+      "작업 방식 판: 완료", "작업 방식 자료: 사용자가", "작업 방식 자료: 새", "작업 방식 건네기:", "작업 방식 판: 판마다",
+      "작업 방식 판: 실행에", "작업 방식 판: 이전"
+    ]
+  },
+  "policies": ["backend/Analysis.cs"],
+  "browser": {
+    "test/browser.test.mjs": ["작업 방식 화면은 진행 건수"]
+  }
+}

@@ -1,0 +1,65 @@
+{
+  "notebook": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["status", "text", "question", "options", "questions"],
+    "properties": {
+      "status": {
+        "type": "string",
+        "enum": ["completed", "decision"]
+      },
+      "text": {"type": "string"},
+      "question": {"type": "string"},
+      "options": {
+        "type": "array",
+        "items": {"type": "string"}
+      },
+      "questions": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["question", "options"],
+          "properties": {
+            "question": {"type": "string"},
+            "options": {
+              "type": "array",
+              "items": {"type": "string"}
+            }
+          }
+        }
+      }
+    }
+  },
+  "auto": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["purpose", "modelKind"],
+    "properties": {
+      "purpose": {
+        "type": "string",
+        "enum": ["chat", "review", "projectReview", "implement"]
+      },
+      "modelKind": {
+        "type": "string",
+        "enum": ["chat", "design", ""]
+      }
+    }
+  },
+  "taskGoalOutput": {
+    "type": "array",
+    "items": {"type": "string"}
+  },
+  "completedGoalOutput": {
+    "type": "array",
+    "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "reason"],
+      "properties": {
+        "id": {"type": "string"},
+        "reason": {"type": "string"}
+      }
+    }
+  }
+}

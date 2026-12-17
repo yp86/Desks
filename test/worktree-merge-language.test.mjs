@@ -1,13 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {serverText} from '../locales/system-text.js';
-import {translateMergeSystem} from '../public/locales/merge-system-en.js';
+import {unit} from './fixtures/native-store.mjs';
+const serverText=(language,text,args)=>unit('language.message',language,text,args);
+import {translateMergeSystem} from '../generated/language/locales/merge-system-en.js';
 
 test('merge messages use the display language and retain paths, notebook names and native output',()=>{
   const prefix='반영할 파일에 미커밋 변경이 있어요';
   const detail='문서/검증 중이에요. · 항목 {name}.md';
   assert.equal(translateMergeSystem('en',prefix+' · '+detail),'Files to apply contain uncommitted changes · '+detail);
   assert.equal(serverText('en',prefix+' · '+detail,{name:'other'}),'Files to apply contain uncommitted changes · '+detail);
+  assert.equal(serverText('en',prefix+' · {folder}',{folder:'other'}),'Files to apply contain uncommitted changes · {folder}');
   assert.equal(serverText('ko',prefix+' · '+detail),prefix+' · '+detail);
   assert.equal(translateMergeSystem('en','검증 중이에요.'),'Running verification checks.');
   assert.equal(translateMergeSystem('en','fatal: path · 검증 중이에요.'),'fatal: path · 검증 중이에요.');

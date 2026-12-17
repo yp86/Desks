@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import {tmpdir} from 'node:os';
 import {mkdir,mkdtemp,readFile,realpath,rename,rm,symlink,writeFile} from 'node:fs/promises';
-import {referenceTools} from '../reference-tools.mjs';
-import {executeRun} from '../cli.mjs';
-import {Store} from '../store.mjs';
-import {notebookReferenceInput} from '../public/response.js';
+import {service} from './fixtures/native-service.mjs';
+import {executeRun} from './fixtures/cli.mjs';
+import {Store} from './fixtures/store.mjs';
+import {notebookReferenceInput} from '../generated/notebook/response.js';
 
 async function fixture(t) {
   const base=await mkdtemp(path.join(tmpdir(),'desks-reference-'));
@@ -14,8 +14,9 @@ async function fixture(t) {
   let folder=path.join(base,'기획 문서');
   await mkdir(folder);
   folder=await realpath(folder);
-  const tools=referenceTools([{name:'기획',path:folder}]);
-  const call=(tool,args)=>tools['reference_'+tool].call({folder:'기획',...args});
+  const folders=[{name:'기획',path:folder}];
+  const tools=await service('files.tools',{folders});
+  const call=(tool,args)=>service('files.call',{folders,name:'reference_'+tool,input:{folder:'기획',...args}});
   return {base,folder,call,tools};
 }
 
@@ -95,7 +96,7 @@ test('참고 폴더 없는 Codex와 Claude는 지금 전달한 첫 공책 참조
 
 test('한 파일을 요청할 때 읽고, 페이지와 검색 결과에서 파일 위치를 보존한다',async t=>{
   const {folder,call,tools}=await fixture(t);
-  assert.deepEqual(Object.keys(tools).sort(),['reference_list','reference_read','reference_search']);
+  assert.deepEqual(tools.sort(),['reference_list','reference_read','reference_search']);
   const dir=path.join(folder,'규칙');
   await mkdir(dir);
   await writeFile(path.join(dir,'보상.md'),Buffer.from('\uFEFF첫 줄\r\n조건 변경\r\n'+'x'.repeat(8000),'utf16le'));

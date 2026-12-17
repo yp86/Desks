@@ -7,7 +7,7 @@ import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { startDesks } from './fixtures/korean-desks.mjs';
-import { Store } from '../store.mjs';
+import { Store } from './fixtures/store.mjs';
 
 test('공책만 이동, 실행 중 추가·정지·교체, 예약 복구와 활동 조회',async t=>{
   const root=await mkdtemp(path.join(tmpdir(),'desks-chat-'));
@@ -43,7 +43,7 @@ test('공책만 이동, 실행 중 추가·정지·교체, 예약 복구와 활�
   await assert.rejects(move('claude','codex',1),/상태/);
   const start=(provider,prompt,fields={})=>post('submit',{deskId:task.id,provider,purpose:'implement',prompt,requestId:crypto.randomUUID(),...fields});
   const r=await start('codex','활동 확인',{expectedOwner:'codex',revision:book.revision,toOwner:true});
-  const shot=await get('state');
+  const shot=await until(s=>s.runs[0]?.activityCount===1000 && s);
   assert.equal(shot.runs.length,1);assert.equal(shot.runs[0].activityCount,1000);
   assert.equal(shot.entries.filter(e=>e.runId===r.id).length,1);
   const first=await get('activities?runId='+r.id);
@@ -65,6 +65,7 @@ test('공책만 이동, 실행 중 추가·정지·교체, 예약 복구와 활�
   await assert.rejects(start('claude','두 번째'),/보류/);
   const held=(await get('state')).supplements.filter(m=>m.status==='held').map(m=>m.id);
   const b=await start('claude','두 번째',{cancelHeld:held});
+  await until(s=>s.runs.find(r=>r.id===b.id && r.canSteer));
   const read=await extra(b.id,'읽은 지시','steer'),lost=await extra(b.id,'못 읽은 지시','steer');
   const delivery=id=>s=>s.supplements.find(m=>m.id===id).status;
   assert.deepEqual([read,lost].map(m=>m.status),['sending','sending']);
@@ -73,12 +74,12 @@ test('공책만 이동, 실행 중 추가·정지·교체, 예약 복구와 활�
   const removed=await extra(b.id,'취소할 지시','next');await post('discard',{id:removed.id});
   const file=await fetch(app.url+'/api/upload?'+new URLSearchParams({name:'sample.txt',deskId:task.id}),{method:'POST',body:'고정된 참고 자료'}).then(r=>r.json());
   await extra(b.id,'교체 지시','replace',{files:[file.result.id]});
-  const c=await until(s=>s.runs.find(r=>r.prompt==='교체 지시' && r.status==='running'));
+  const c=await until(s=>s.runs.find(r=>r.prompt==='교체 지시' && r.status==='running' && r.canSteer));
   assert.equal(calls.length,3);assert.deepEqual(calls.at(-1).files.map(f=>f.name).sort(),['sample.txt','steer.txt']);
   assert.equal((await get('state')).runs.find(r=>r.id===b.id).status,'cancelled');
   await extra(c.id,'다음 차례','next');
   controls.get(c.id).resolve({text:'확인'});
-  const d=await until(s=>s.runs.find(r=>r.prompt==='다음 차례'&&r.status==='running'));
+  const d=await until(s=>s.runs.find(r=>r.prompt==='다음 차례'&&r.status==='running'&&r.canSteer));
   await extra(d.id,'질문 뒤 실행 보류','next');
   controls.get(d.id).resolve({text:'확인 필요',question:{text:'기준?',options:[]}});
   await until(s=>s.questions.some(q=>q.status==='open'));
@@ -109,6 +110,49 @@ test('종료 확인 API는 해당 실행의 프로세스가 끝난 뒤에만 잠
   const allowed=await resolve();assert.equal(allowed.status,200);assert.equal((await allowed.json()).result.status,'cancelled');
 });
 
+test('종료 미확인 결과를 다시 저장해도 종료 확인 전까지 같은 폴더의 다음 구현을 보류한다',async t=>{
+  const root=await mkdtemp(path.join(tmpdir(),'desks-lease-retry-'));
+  const dbPath=path.join(root,'test.sqlite');
+  let app;
+  t.after(async()=>{await app?.close();await rm(root,{recursive:true,force:true});});
+  const store=new Store(dbPath,'ko-KR');
+  let first,next;
+  try{
+    const {id:projectId}=store.createProject({folder:root});
+    const queue=name=>store.submit({deskId:store.createTask({projectId,name}).id,requestId:crypto.randomUUID(),
+      provider:'codex',purpose:'implement',prompt:name});
+    first=queue('첫 구현');
+    next=queue('다음 구현');
+    // Reject only the original error. The fallback entry includes the storage failure too.
+    store.db.exec(`CREATE TRIGGER reject_original BEFORE INSERT ON entries
+      WHEN NEW.kind='error' AND NEW.text='exit pending'
+      BEGIN SELECT RAISE(ABORT,'retry storage'); END`);
+  }finally{store.close();}
+  const calls=[];
+  app=await startDesks({dbPath,port:0,probe:async()=>({codex:{available:true}}),execute:async({run})=>{
+    calls.push(run.id);
+    if(run.id===first.id)throw Object.assign(new Error('exit pending'),{holdsLease:true});
+    return {text:'완료'};
+  }});
+  async function settled(id){
+    for(let i=0;i<100;i++){
+      const state=await fetch(app.url+'/api/state').then(r=>r.json());
+      if(state.runs.some(r=>r.id===id && !['queued','running'].includes(r.status)))return state;
+      await delay(20);
+    }
+    assert.fail('실행 결과 저장 시간 초과');
+  }
+  const state=await settled(first.id);
+  assert.equal(state.runs.find(r=>r.id===first.id).status,'uncertain');
+  assert.match(state.entries.find(e=>e.runId===first.id && e.kind==='error').text,/retry storage/);
+  assert.equal(state.runs.find(r=>r.id===next.id).status,'queued');
+  assert.deepEqual(calls,[first.id]);
+  const resolved=await fetch(app.url+'/api/resolve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({runId:first.id})});
+  assert.equal(resolved.status,200);
+  assert.equal((await settled(next.id)).runs.find(r=>r.id===next.id).status,'completed');
+  assert.deepEqual(calls,[first.id,next.id]);
+});
+
 test('다른 책상의 파일, 중복 요청의 첨부 변경, 쓰기 대기 중 추가 지시',async t=>{
   const root=await mkdtemp(path.join(tmpdir(),'desks-queue-'));
   const store=new Store(path.join(root,'t.sqlite'));
@@ -126,22 +170,38 @@ test('다른 책상의 파일, 중복 요청의 첨부 변경, 쓰기 대기 중
   assert.equal(m.status,'attached');assert.equal(store.claim(),null);
   store.finish(one.id,{text:'완료'});
   const run=store.claim();assert.equal(run.id,two.id);
-  const {notebookPrompt}=await import('../cli.mjs');
+  const {notebookPrompt}=await import('./fixtures/notebook.mjs');
   assert.ok(notebookPrompt(run,store.snapshot()).includes('추가 지시:\n기준 추가'));
 });
 
-test('기존 DB 읽기 전용 백업의 마이그레이션과 기존 행 보존', {skip:!process.env.DESKS_MIGRATION_SOURCE}, async function(t){
+test('기존 DB 읽기 전용 백업의 마이그레이션과 기존 행 보존', async function(t){
   const {DatabaseSync,backup}=await import('node:sqlite');
   const {createHash}=await import('node:crypto');
   const root=await mkdtemp(path.join(tmpdir(),'desks-upgrade-'));const copy=path.join(root,'copy.sqlite');
-  t.after(()=>rm(root,{recursive:true,force:true}));
-  const src=new DatabaseSync(process.env.DESKS_MIGRATION_SOURCE,{readOnly:true});
+  t.after(()=>rm(root,{recursive:true,force:true,maxRetries:5}));
+  let source=process.env.DESKS_MIGRATION_SOURCE;
+  if(!source){
+    const {readFile}=await import('node:fs/promises');
+    source=path.join(root,'legacy.sqlite');
+    const original=new DatabaseSync(source);
+    try{
+      original.exec(await readFile(new URL('../features/storage/fixtures/legacy-v6.sql',import.meta.url),'utf8'));
+      assert.equal(original.prepare('PRAGMA user_version').get().user_version,6);
+      assert.equal(original.prepare('SELECT count(*) AS n FROM entries').get().n,9);
+      assert.equal(original.prepare('SELECT count(*) AS n FROM attachments WHERE bytes IS NOT NULL').get().n,1);
+      assert.equal(original.prepare('PRAGMA foreign_key_check').all().length,0);
+    }finally{original.close();}
+  }
+  const src=new DatabaseSync(source,{readOnly:true});
   try {await backup(src,copy);}finally{src.close();}
   const old=new DatabaseSync(copy,{readOnly:true});
   const checks=[];
   function digest(db,query){
     const hash=createHash('sha256');
-    for(const row of db.prepare(query).iterate())hash.update(JSON.stringify(row)+'\n');
+    for(const row of db.prepare(query).iterate()){
+      if(row.bytes instanceof Uint8Array)row.bytes=createHash('sha256').update(row.bytes).digest('hex');
+      hash.update(JSON.stringify(row)+'\n');
+    }
     return hash.digest('hex');
   }
   try {
@@ -151,9 +211,10 @@ test('기존 DB 읽기 전용 백업의 마이그레이션과 기존 행 보존'
     const filters={
       seats:'deskId NOT IN ('+projectDesks+')',
       runs:'deskId<>projectId', questions:'runId IN ('+taskRunIds+')',
-      entries:'id IN ('+keptEntries+')', entryArtifacts:'entryId IN ('+keptEntries+')'
+      entries:'id IN ('+keptEntries+')', entryArtifacts:'entryId IN ('+keptEntries+')',
+      decisionSources:'entryId IN ('+keptEntries+')', attachments:'entryId IN ('+keptEntries+')'
     };
-    for(const table of ['projects','tasks','seats','runs','questions','decisions','entries','entryArtifacts','jointDesigns','designSteps']){
+    for(const table of ['projects','tasks','seats','runs','questions','decisions','entries','entryArtifacts','attachments','decisionSources','jointDesigns','designSteps']){
       if(!old.prepare("SELECT 1 FROM sqlite_master WHERE name=? AND type='table'").get(table))continue;
       const cols=old.prepare('PRAGMA table_info('+table+')').all().map(row=>'"'+row.name.replaceAll('"','""')+'"');
       const sql='SELECT '+cols.join(',')+' FROM '+table+(filters[table]?' WHERE '+filters[table]:'')+' ORDER BY rowid';
@@ -165,18 +226,24 @@ test('기존 DB 읽기 전용 백업의 마이그레이션과 기존 행 보존'
       }
     }
   }finally{old.close();}
-  const migrated=new Store(copy);
-  try{for(const [sql,hash] of checks)assert.equal(digest(migrated.db,sql),hash);
-    assert.equal(migrated.db.prepare('SELECT count(*) n FROM runs WHERE deskId=projectId').get().n,0);
-    assert.equal(migrated.db.prepare("SELECT count(*) n FROM entries WHERE deskId IN (SELECT id FROM projects) AND kind<>'goal'").get().n,0);
-    assert.equal(migrated.db.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
-    assert.equal(migrated.db.prepare('PRAGMA foreign_key_check').all().length,0);
-  }finally{migrated.close();}
+  // Use the same independent SQLite reader for both digests, including BLOBs.
+  // Only the C# store may migrate the backup. A second open must be idempotent.
+  for(let pass=1;pass<=2;pass++){
+    new Store(copy).close();
+    const migrated=new DatabaseSync(copy,{readOnly:true});
+    try{
+      for(const [sql,hash] of checks)assert.equal(digest(migrated,sql),hash,'이관 '+pass+'회 · '+sql);
+      assert.equal(migrated.prepare('SELECT count(*) n FROM runs WHERE deskId=projectId').get().n,0);
+      assert.equal(migrated.prepare("SELECT count(*) n FROM entries WHERE deskId IN (SELECT id FROM projects) AND kind<>'goal'").get().n,0);
+      assert.equal(migrated.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+      assert.equal(migrated.prepare('PRAGMA foreign_key_check').all().length,0);
+    }finally{migrated.close();}
+  }
 });
 
 test('첨부 원본의 형식과 용량 검증', async function(){
   const {readFile}=await import('node:fs/promises');
-  const {fileType}=await import('../attachments.mjs');
+  const {fileType}=await import('./fixtures/attachments.mjs');
   const png=await readFile(new URL('./fixtures/note.png',import.meta.url));
   const pdf=await readFile(new URL('./fixtures/brief.pdf',import.meta.url));
   assert.equal(fileType('note.png',png),'image/png');
@@ -186,7 +253,7 @@ test('첨부 원본의 형식과 용량 검증', async function(){
 });
 
 test('같은 PDF를 동시에 보내면 추출을 한 번만 하고 실패하면 다음 요청에서 다시 추출한다',async()=>{
-  const {pdfText}=await import('../attachments.mjs');
+  const {pdfText}=await import('./fixtures/attachments.mjs');
   const shared=Buffer.from('%PDF-동시 요청');
   const gate=Promise.withResolvers();
   let calls=0;
@@ -214,7 +281,7 @@ test('같은 PDF를 동시에 보내면 추출을 한 번만 하고 실패하면
 test('Codex 첨부 PDF는 이름과 본문을 전달하고 추출용 임시 파일을 남기지 않는다',async t=>{
   const {readFile,readdir}=await import('node:fs/promises');
   const {execFile}=await import('node:child_process');
-  const {contentBlocks,PDFTOTEXT}=await import('../attachments.mjs');
+  const {contentBlocks,PDFTOTEXT}=await import('./fixtures/attachments.mjs');
   // Skip only when no pdftotext executable exists; conversion errors must fail the test.
   const found=[];
   for(const cmd of PDFTOTEXT){

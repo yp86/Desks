@@ -5,8 +5,8 @@ import {tmpdir} from 'node:os';
 import {mkdtemp,mkdir,readFile,readdir,realpath,rename,rm,writeFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
-import {Store} from '../store.mjs';
-import {exportNotebook} from '../notebook-export.mjs';
+import {Store} from './fixtures/store.mjs';
+import {service} from './fixtures/native-service.mjs';
 import {startDesks} from './fixtures/korean-desks.mjs';
 
 async function fixture(t) {
@@ -20,7 +20,7 @@ async function fixture(t) {
   const job=prompt=>({deskId:task.id,purpose:'chat',provider:'codex',prompt,requestId:randomUUID()});
   const start=async(picker=async()=>docs)=>{
     store.close();app=await startDesks({dbPath,picker,port:0,usage:async()=>null,probe:async()=>({})});
-    return {get:async query=>{
+    return {url:app.url,get:async query=>{
       const res=await fetch(app.url+'/api/export?'+new URLSearchParams({deskId:task.id,...query}));
       return [res.status,await res.json()];
     },save:async(data={})=>{
@@ -29,7 +29,7 @@ async function fixture(t) {
       const result=await res.json();assert.ok(res.ok,result.error);return result.result;
     }};
   };
-  return {root,folder,docs,project,task,other,store,job,start};
+  return {dbPath,root,folder,docs,project,task,other,store,job,start};
 }
 
 test('Markdown 복사와 저장은 표와 코드, 공책 소속, 개별 답변 지시와 두 종류의 활동을 보존한다',async t=>{
@@ -70,8 +70,40 @@ test('Markdown 복사와 저장은 표와 코드, 공책 소속, 개별 답변 �
   assert.notEqual((await get({deskId:f.other.id,entryId}))[0],200);
 });
 
+test('목표 공책 내보내기에 상위 목표를 한 번 표시한다',async t=>{
+  const f=await fixture(t);
+  const shared='우편 전체 수령 — HasMore 조건 확인\r\n보상 누락 방지';
+  const parent=f.store.createTask({projectId:f.project.id,name:'원 공책',goal:shared});
+  const goalId=f.store.snapshot().tasks.find(task=>task.id===parent.id).goalItems[0].id;
+  const child=f.store.createGoalNotebook({deskId:parent.id,goalId});
+  const local='하위 세부 검증 목표';
+  f.store.updateDesk({deskId:child.id,goal:local});
+
+  const {url,get,save}=await f.start();
+  function checkGoals(markdown,check) {
+    assert.ok(markdown.includes('## 상위 목표\n\n- ['+check+'] 우편 전체 수령 — HasMore 조건 확인\n  보상 누락 방지'));
+    assert.ok(markdown.includes('## 작업 목표\n\n- [ ] '+local));
+    assert.equal(markdown.split('HasMore 조건 확인').length-1,1);
+    assert.equal(markdown.split('보상 누락 방지').length-1,1);
+    assert.equal(markdown.split(local).length-1,1);
+  }
+
+  let [status,body]=await get({deskId:child.id});
+  assert.equal(status,200,body.error);
+  checkGoals(body.markdown,' ');
+  const res=await fetch(url+'/api/setTaskGoalDone',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({deskId:parent.id,goalId,done:true})});
+  assert.equal(res.status,200,await res.text());
+
+  [status,body]=await get({deskId:child.id});
+  assert.equal(status,200,body.error);
+  checkGoals(body.markdown,'x');
+  const saved=await save({deskId:child.id});
+  checkGoals(await readFile(saved.path,'utf8'),'x');
+});
+
 test('설계 단계의 복수 질문·선택지와 자유 답변을 원래 묶음으로 한 번 내보낸다',async t=>{
-  const {store,task,job}=await fixture(t);
+  const {store,task,job,dbPath}=await fixture(t);
   const seat=store.move({deskId:task.id,expectedOwner:null,provider:'codex',revision:0});
   store.startDesign({...job('회의 전 검토'),purpose:'design',expectedOwner:'codex',revision:seat.revision},
     {codex:{available:true},claude:{available:true}});
@@ -79,7 +111,7 @@ test('설계 단계의 복수 질문·선택지와 자유 답변을 원래 묶�
   store.finishDesign(step,{text:'설계 중 확인',question:{text:'두 가지',options:[],questions:[
     {question:'공유 범위',options:['팀']},{question:'시기',options:['오늘']}]}});
   store.resumeDesign({id:step.id,attempt:step.attempt,text:'모두 추천안대로'});
-  const {markdown}=await exportNotebook(store,{deskId:task.id},{origin:'http://127.0.0.1'});
+  const {markdown}=await service('notebook.export',{file:dbPath,input:{deskId:task.id},origin:'http://127.0.0.1'});
   assert.match(markdown,/공유 범위[\s\S]*- 팀[\s\S]*시기[\s\S]*- 오늘[\s\S]*> 모두 추천안대로/);
   assert.equal(markdown.split('모두 추천안대로').length,2);
 });

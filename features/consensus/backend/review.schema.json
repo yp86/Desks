@@ -1,0 +1,84 @@
+{
+  "agreement": {
+    "type": "array",
+    "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "topic", "position", "move", "reason", "evidence"],
+      "properties": {
+        "id": {"type": "string"},
+        "topic": {"type": "string"},
+        "position": {"type": "string"},
+        "move": {
+          "type": "string",
+          "enum": ["keep", "change", "agree", "concede", "needsUser"]
+        },
+        "reason": {"type": "string"},
+        "evidence": {
+          "type": "array",
+          "items": {"type": "string"}
+        }
+      }
+    }
+  },
+  "answers": {
+    "type": "array",
+    "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["judgment", "reason", "evidence"],
+      "properties": {
+        "judgment": {"type": "string"},
+        "reason": {"type": "string"},
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["source", "location"],
+            "properties": {
+              "source": {"type": "string"},
+              "location": {"type": "string"}
+            }
+          }
+        }
+      }
+    }
+  },
+  "turn": {
+    "targetId": {"type": "string"},
+    "noIssues": {"type": "boolean"},
+    "issues": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "sameAs", "topic", "condition", "verdict", "direction", "reason", "evidence"],
+        "properties": {
+          "id": {"type": "string"},
+          "sameAs": {"type": "string"},
+          "topic": {"type": "string"},
+          "condition": {"type": "string"},
+          "verdict": {
+            "type": "string",
+            "enum": ["change", "keep", "withdraw"]
+          },
+          "direction": {"type": "string"},
+          "reason": {"type": "string"},
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["source", "location"],
+              "properties": {
+                "source": {"type": "string"},
+                "location": {"type": "string"}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,35 @@
+{
+  "summary": "정의·중단·재개와 다음 실행의 예약을 분리해요.",
+  "dependsOn": ["protocol", "providers", "consensus", "language"],
+  "adapters": [],
+  "tasks": {
+    "steps": {
+      "title": "흐름 설정 호환",
+      "at": ["backend/TaskFlows.cs", "public JObject CreateTaskFlow("],
+      "caller": ["features/api/backend/Commands.cs", "store.CreateTaskFlow("],
+      "example": ["flow.test.mjs", "이전 두 좌석 설정"],
+      "rule": "저장된 두 좌석 설정과 최대 다섯 단계를 읽고 작성자와 다음 리뷰어를 구분해요."
+    },
+    "resume": {
+      "title": "실패 재시작과 다음 단계",
+      "at": ["backend/FlowRules.cs", "public static string? ResumeKind("],
+      "caller": ["features/flow/backend/Resume.cs", "string? resume = FlowRules.ResumeKind("],
+      "example": ["flow.test.mjs", "실패한 단계만"],
+      "rule": "종료 미확인 중에는 대기하고 확인 뒤 같은 단계와 다음 단계를 구별해요.",
+      "cases": "cases.json"
+    }
+  },
+  "regression": {
+    "test/store.test.mjs": [
+      "작업 흐름은 재시작과 결정 응답", "작업 흐름은 종료 확인 뒤", "작업 흐름은 보류된 지시", "작업 흐름의 이전 두 단계",
+      "작업 흐름은 구현까지만", "작업 흐름이 연결을", "작업 흐름을 같은 공책에서", "작업 흐름은 5단계를", "작업 흐름은 이전 성공",
+      "작업 흐름은 매우 긴"
+    ],
+    "test/cli.test.mjs": ["흐름 결과의 독립 리뷰는"],
+    "test/task-status.test.mjs": ["Codex 자동 재시도"]
+  },
+  "policies": ["backend/FlowRules.cs"],
+  "browser": {
+    "test/browser.test.mjs": ["작업 흐름 편집기에서 다섯 단계", "작업 흐름을 공책에서"]
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "cancel": [
+    {"id": "error", "input": {"uncertain": false, "aborted": false}, "expected": "failed"},
+    {"id": "stopped", "input": {"uncertain": false, "aborted": true}, "expected": "cancelled"},
+    {"id": "no-exit", "input": {"uncertain": true, "aborted": true}, "expected": "uncertain"},
+    {"id": "lost", "input": {"uncertain": true, "aborted": false}, "expected": "uncertain"}
+  ]
+}

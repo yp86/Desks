@@ -1,0 +1,43 @@
+{
+  "summary": "로컬 요청을 검증하고 조회와 명령, 정적 파일과 SSE를 구분해요.",
+  "dependsOn": ["protocol", "files", "build", "execution", "patterns", "workspaces", "desktop", "storage"],
+  "backend": "backend/Desks.Server.csproj",
+  "adapters": [],
+  "tasks": {
+    "origin": {
+      "title": "요청 출처와 본문",
+      "at": ["backend/RequestRules.cs", "public static bool AcceptsOrigin("],
+      "caller": ["features/api/backend/Handler.cs", "RequestRules.AcceptsOrigin("],
+      "example": ["api.test.mjs", "서버 준비 전과"],
+      "rule": "복구 완료 전에 요청을 열지 않아요. Host·Origin과 요청 주소를 대조하고 JSON과 첨부 제한을 구분해요.",
+      "cases": "cases.json"
+    },
+    "query": {
+      "title": "조회와 파일 응답",
+      "at": ["backend/Routes.cs", "private async Task Query("],
+      "caller": ["features/api/backend/Handler.cs", "await Query("],
+      "example": ["api.test.mjs", "상태·헬스·정적 자산은"],
+      "rule": "상태 응답·언어·첨부와 공개 정적 자산 목록을 보존해요."
+    },
+    "command": {
+      "title": "명령과 결과",
+      "at": ["backend/Commands.cs", "private async Task Command("],
+      "caller": ["features/api/backend/Handler.cs", "await Command("],
+      "example": ["api.test.mjs", "다시 탐색하면 상태와"],
+      "rule": "허용한 작업만 호출해요. 성공 결과, 비동기 접수, 충돌과 오류의 코드·필드를 유지해요."
+    },
+    "events": {
+      "title": "화면 변경 알림",
+      "at": ["backend/Events.cs", "public Events("],
+      "caller": ["features/protocol/backend/Server.cs", "readonly Events events"],
+      "example": ["api.test.mjs", "이벤트 스트림은 첫 상태"],
+      "rule": "변경은 묶어서 알리고 사용량과 확장 갱신은 따로 보내요. 종료하며 구독을 정리해요."
+    }
+  },
+  "regression": {
+    "test/server.test.mjs": [
+      "CLI 연결이 끊겨도 같은 지시는", "목표 공책 생성 API는", "HTTP 책상 생성", "파일 위치 열기는", "기존 상대 링크는",
+      "잘못된 목표가 섞여도"
+    ]
+  }
+}

@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Desks.MiniBarSmoke" />
+    <ProjectReference Include="..\features\api\backend\Desks.Server.csproj" ReferenceOutputAssembly="false" Private="false" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3351.48" />
     <EmbeddedResource Include="Avatars\*.png" LogicalName="Desks.Avatars.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Sounds\*.wav" LogicalName="Desks.Sounds.%(Filename)%(Extension)" />

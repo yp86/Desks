@@ -1,0 +1,37 @@
+{
+  "summary": "서버와 클라이언트가 공유하는 명령·조회·상태 형식과 로컬 연결의 수명, 입력 한도를 관리해요.",
+  "dependsOn": [],
+  "adapters": [],
+  "tasks": {
+    "listen": {
+      "title": "로컬 서버 포트",
+      "at": ["backend/Loopback.cs", "public static Task<WebApplication> Listen("],
+      "caller": ["features/protocol/backend/Server.cs", "Loopback.Listen("],
+      "example": ["protocol.test.mjs", "자동 포트가 fetch에서"],
+      "rule": "고정 포트 충돌은 실패로 알려요. 자동 배정된 포트가 브라우저에서 차단되면 열기 전에 다시 배정해요."
+    },
+    "close": {
+      "title": "로컬 연결 종료",
+      "at": ["backend/Server.cs", "public async Task Run("],
+      "caller": ["features/api/backend/Program.cs", "await app.Run(port,"],
+      "example": ["protocol.test.mjs", "요청 전 빈 연결은"],
+      "rule": "브라우저가 미리 연 빈 연결은 종료하고 처리 중인 응답은 기다려요."
+    },
+    "values": {
+      "title": "본문과 식별자 입력",
+      "at": ["backend/Validation.cs", "public static string Body("],
+      "example": ["protocol.test.mjs", "본문 앞 공백은"],
+      "caller": ["features/protocol/backend/Validation.cs", "=> Body(value, label, limit)"],
+      "rule": "길이는 입력 그대로 확인하고 본문의 앞 공백은 보존해요."
+    },
+    "command": {
+      "title": "JSON 명령 본문과 응답",
+      "at": ["commands.ts", "export interface CommandBodies {"],
+      "caller": ["features/screen/client.ts", "body:CommandBodies[K]"],
+      "example": ["protocol.test.mjs", "명령마다 올바른 본문과 응답을 허용하고"],
+      "rule": "C# 처리기와 TS 명령 목록을 대조해요. 필수 인자와 응답 형식은 각 호출부에서 검사해요. 바이너리 첨부는 별도 경로예요."
+    }
+  },
+  "regression": {},
+  "policies": ["backend/Validation.cs", "decisions.ts", "run.ts"]
+}

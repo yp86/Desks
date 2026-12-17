@@ -5,9 +5,9 @@ import {mkdtemp,mkdir,rm,writeFile,readFile} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {executeRun} from '../cli.mjs';
-import {GeneratedImages} from '../generated-images.mjs';
-import {Store} from '../store.mjs';
+import {executeRun} from './fixtures/cli.mjs';
+import {GeneratedImages} from './fixtures/providers.mjs';
+import {Store} from './fixtures/store.mjs';
 import {startDesks} from './fixtures/korean-desks.mjs';
 import {setTimeout as delay} from 'node:timers/promises';
 

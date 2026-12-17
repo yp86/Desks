@@ -1,0 +1,41 @@
+{
+  "summary": "좌석 배치와 동작 설정을 저장하고 공책·직접 연 비교 화면에서 함께 사용해요.",
+  "dependsOn": ["language", "notebook", "protocol"],
+  "adapters": [
+    "docs/seated-preview.html",
+    "public/editor-24.html",
+    "public/librarian-motion.css",
+    "public/librarian-motion.html",
+    "public/paired-motion.html",
+    "public/redraw.html"
+  ],
+  "tasks": {
+    "layout": {
+      "title": "책상 배치 복원",
+      "at": ["layout.ts", "function normalizeLayout("],
+      "caller": ["features/office/seat-view.ts", "normalizeLayout(JSON.parse("],
+      "example": ["office.test.mjs", "저장한 좌석을"],
+      "rule": "저장된 버전의 좌표를 유지하고 잘못된 항목만 기본값으로 대체해요.",
+      "cases": "cases.json"
+    },
+    "height": {
+      "title": "좌석 크기와 여백",
+      "at": ["layout.ts", "function headroom("],
+      "caller": ["features/office/seat-view.ts", "paddingTop=headroom("],
+      "example": ["office.test.mjs", "headroom(taller)"],
+      "rule": "가장 큰 좌석이 상단까지 이동해도 캐릭터가 잘리지 않게 해요."
+    }
+  },
+  "regression": {
+    "test/seat-motion.test.mjs": ["각 작업과 상태에서"]
+  },
+  "policies": ["layout.ts"],
+  "browser": {
+    "test/browser.test.mjs": [
+      "저장소의 비교 화면을 서버 없이", "동작 위치 보정은 미리보기", "책상 말풍선은 말을", "작업 좌석 캐릭터의", "v1", "v4",
+      "전체 동작 비교에서 최초판과", "전체 동작 비교에서 모든", "동작 비교에서 두 캐릭터가", "편집자 비교판은 원래",
+      "새 두 동작 시제품에서", "좌석 미리보기에서 두", "사무실에서 같은 공책을"
+    ],
+    "test/browser-repositories.test.mjs": ["사무실 카드는 등록된"]
+  }
+}

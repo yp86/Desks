@@ -1,120 +1,139 @@
 # Desks 개발 가이드
 
-한국어 · [English](DEVELOPMENT.en.md)
-
-저장소를 내려받은 뒤 `package.json`이 있는 폴더에서 아래 PowerShell 명령을 실행하세요. 공책을 만들고 AI에 작업을 맡기는 방법은 [사용 가이드](USER-GUIDE.md), 서버·데이터 구조와 실행 순서는 [아키텍처](ARCHITECTURE.md)에 있어요.
+한국어 · [English](DEVELOPMENT.en.md) · [사용 가이드](USER-GUIDE.md) · [아키텍처](ARCHITECTURE.md)
 
 ## 개발 환경
 
-| 구성 요소 | 필요한 작업 |
-|---|---|
-| Node.js 22.17 이상, npm, Git | 로컬 서버 실행, 임시 SQLite와 Git 폴더를 사용하는 테스트, 프로젝트 변경 비교 |
-| Windows, .NET 10 이상 SDK, .NET 10 Desktop Runtime, Edge WebView2 Runtime | WinForms 데스크톱 앱 빌드·실행. 첫 빌드에서 NuGet의 WebView2 패키지를 복원해요. |
-| Codex CLI, Claude Code | 실제 AI 작업. 단독 작업은 사용할 CLI에, 두 좌석의 협업은 두 CLI 모두에 로그인하세요. |
-| `pdftotext` | Codex에 보낼 PDF의 텍스트 추출 |
-| PowerShell 7.3 이상 | 실제 Windows 창·트레이 스모크 테스트 실행 |
+저장소 루트에서 PowerShell을 사용해요. Windows에 .NET 10 SDK, .NET 10 Desktop Runtime, Edge WebView2 Runtime과 Git을 준비하세요. Git 일괄 조회에는 `git cat-file --batch-command -Z`가 필요해요. 첫 .NET 빌드에서 NuGet 패키지를 복원해요.
 
-서버와 웹 화면은 저장소의 소스 및 정적 파일로 실행해요. 기본 실행과 단위 테스트에는 npm 패키지 설치나 프런트엔드 빌드 단계가 없어요. [실행 스크립트](../package.json) · [Windows 프로젝트](../desktop/Desks.csproj)
+앱은 저장소의 `generated/`를 읽어요. TypeScript 빌드·개발 도구·테스트에는 Node.js 22.17 이상과 npm이 필요해요. 새로 받은 저장소에서 `npm ci`로 [개발 의존성](../package.json)을 설치하세요. 선택형 로컬 MCP와 npm으로 설치한 AI CLI도 Node.js를 사용해요.
 
 ## 로컬 실행
 
-| 목적 | 저장소 루트에서 실행 |
+| 목적 | 명령 |
 |---|---|
-| Windows 앱 열기 | `npm start` 또는 `.\Desks.cmd` |
-| 브라우저로 웹 화면 개발 | `npm run serve` 후 `http://127.0.0.1:43817` 열기 |
-| Windows 앱만 빌드 | `dotnet build desktop/Desks.csproj -c Release` |
-| 기본 테스트 | `npm test` |
+| Windows 앱 | `.\Desks.cmd` 또는 `npm start` |
+| 콘솔 서버 | `npm run serve` 또는 `dotnet run --project features/api/backend/Desks.Server.csproj -c Release --no-launch-profile` |
+| Windows 앱과 서버 빌드 | `dotnet build desktop/Desks.csproj -c Release` |
+| [검사기](../test/backend/Desks.Probe.csproj)와 [서버](../features/api/backend/Desks.Server.csproj) 빌드 | `npm run build:backend` |
 
-`npm start`는 Release 앱이 없거나 네이티브 소스·프로젝트 설정·아이콘·포함된 아바타와 소리가 바뀌면 다시 빌드해요. 웹 파일을 수정한 뒤에는 페이지를 새로 고치세요. 서버 모듈을 수정하면 서버를 다시 시작하세요.
+기본 주소는 `http://127.0.0.1:43817`, DB는 `%LOCALAPPDATA%\Desks\desks.sqlite`예요. [시작 스크립트](../desktop/Restart-Desks.ps1)는 기존 창을 복원하거나 앱을 빌드해 열어요. 앱은 프로토콜이 맞는 서버를 공유해요. 앱이 시작한 서버는 트레이의 **Desks 종료**, 콘솔 서버는 **Ctrl+C**로 종료하세요.
 
-Windows에서 두 실행 방식의 기본 DB는 `%LOCALAPPDATA%\Desks\desks.sqlite`예요. 데스크톱 앱은 같은 포트에 호환되는 서버가 있으면 연결해요. 앱이 시작한 서버는 트레이의 **Desks 종료**, 콘솔에서 시작한 서버는 해당 콘솔의 **Ctrl+C**로 종료하세요. 테스트 코드에서는 `startDesks({dbPath, port: 0})`에 임시 DB 경로를 전달하고 반환된 `url`과 `close()`를 사용해요. [서버 진입점](../server.mjs) · [HTTP 테스트 예제](../test/server.test.mjs)
+실제 작업은 사용할 Codex CLI나 Claude Code에 로그인하세요. 두 좌석 협업에는 두 CLI가, Codex의 PDF 텍스트 추출에는 `pdftotext`가 필요해요.
 
-## 변경할 코드 찾기
+### 임시 공책으로 확인하기
 
-| 바꾸려는 동작 | 시작할 파일 |
-|---|---|
-| 공책 상태, 저장, 복구, HTTP 요청 | [store.mjs](../store.mjs), [server.mjs](../server.mjs) |
-| CLI 탐색·프롬프트·실행, Codex 세션, 변경본·첨부 수집 | [cli.mjs](../cli.mjs), [codex-turn.mjs](../codex-turn.mjs), [cli-snapshots.mjs](../cli-snapshots.mjs), [attachments.mjs](../attachments.mjs) |
-| 제공자 설정, 스킬·플러그인 조회, 주간 사용량 | [provider-catalog.mjs](../provider-catalog.mjs), [extension-inventory.mjs](../extension-inventory.mjs), [weekly-usage.mjs](../weekly-usage.mjs) |
-| 설계 합의의 판정·쟁점 원장, 판본과 좌석 표시 | [consensus.mjs](../consensus.mjs), [consensus-view.js](../public/consensus-view.js) |
-| 구현 합의의 단계·응답 형식, 제출·검토 실행, 좌석에 제공하는 도구 | [build-state.mjs](../build-state.mjs), [build-output.mjs](../build-output.mjs), [build-runner.mjs](../build-runner.mjs), [build-tools.mjs](../build-tools.mjs) |
-| 작업본 생성, 격리 명령, 원본 쓰기 제한 점검, 변경 적용, 자식 프로세스 종료 | [build-files.mjs](../build-files.mjs), [build-sandbox.mjs](../build-sandbox.mjs), [build-boundary.cs](../build-boundary.cs), [build-apply.ps1](../build-apply.ps1), [process-guard.mjs](../process-guard.mjs), [process-guard.ps1](../process-guard.ps1) |
-| 웹 화면·공책 본문·프로젝트 Markdown 미리보기·좌석 동작 | [public/](../public), [app.js](../public/app.js), [response.js](../public/response.js), [document-preview.mjs](../document-preview.mjs), [seat-motion.js](../public/seat-motion.js) |
-| Windows 창·트레이·작업 미니바·알림음 | [Program.cs](../desktop/Program.cs), [DeskTray.cs](../desktop/DeskTray.cs), [MiniBar.cs](../desktop/MiniBar.cs), [DeskSounds.cs](../desktop/DeskSounds.cs) |
+별도 DB와 자동 포트로 시작하고 CLI 탐색을 꺼요. 출력된 주소에 접속해 임시 프로젝트만 등록하세요.
 
-좌석 스프라이트를 수정할 때는 [좌석 동작 미리보기](seated-preview.html)에서 캐릭터별로 동작을 골라 재생해 보세요.
+```powershell
+$sample = Join-Path ([IO.Path]::GetTempPath()) ("Desks-" + [Guid]::NewGuid().ToString("N"))
+dotnet run --project features/api/backend/Desks.Server.csproj -c Release --no-launch-profile -- --db (Join-Path $sample 'test.sqlite') --port 0 --no-providers
+```
+
+테스트에서는 [서버 픽스처](../test/fixtures/server.mjs)의 `startDesks({dbPath, port:0})`에 임시 DB를 넘겨요. 반환된 `url`로 요청하고 종료 시 `close()`를 기다려요.
+
+## 기능별 개발
+
+1. `git status -sb`와 `npm run inspect`로 변경 상태와 기능을 확인해요. 예를 들어 `npm run focus -- files.path`는 파일명 판정 구현·예제·호출문을, `npm run inspect -- files`는 기능 의존성과 테스트를 보여줘요.
+2. `npm run impact -- features/files/backend/FileNames.cs`는 지정한 경로, `npm run impact`는 HEAD 대비 변경과 미추적 파일의 영향을 분석해요. 선언과 정적 참조를 따르므로 HTTP·DB·프로세스 경계 양쪽도 검색하세요.
+3. `features/<기능>/backend/`의 C#이나 포함 리소스를 바꾸면 서버를 다시 빌드하고 시작해요. [strict TypeScript](../tsconfig.json)는 `features/`에서 수정하고 `npm run build:ts`로 갱신한 `generated/`도 함께 반영하세요. 새 브라우저 모듈은 [공개 목록](../features/api/backend/assets.json)에 등록해요.
+4. 새 기능은 [목록](../features/catalog.json)에 추가하고 기능 폴더에 `README.md`, 코드, 테스트와 [feature.json](../features/files/feature.json)을 둬요. 외부 파일 소유자는 `adapters`, 직접 의존성은 `dependsOn`, 부작용 없는 판정은 `policies`에 등록해요. 각 작업의 `at`·`example`·`caller`는 파일에서 한 번만 나오는 문구로 지정해요.
+
+호환성이 바뀌면 [서버](../features/protocol/backend/Server.cs)와 [클라이언트](../features/protocol/version.ts)의 프로토콜 버전을 함께 갱신하고 기존 창의 연결을 확인해요. DB 스키마 변경은 신규 생성과 [기존 공책 이관](AI-MIGRATION.md)을 모두 확인하세요. [기능별 코드 위치와 변경 규칙](AI-ARCHITECTURE.md)
+
+### C# 기능 경계
+
+[C# 검사기](../tools/backend-graph.mjs)는 같은 기능의 부분 클래스 간 호출을 허용해요. 다른 기능을 직접 호출할 때는 호출하는 기능의 `dependsOn`을 확인하세요. 실제로 필요한 단방향 의존성은 등록하고, 순환이 생기면 공통 판정이나 계약을 분리해요.
+
+[기존 예외](../tools/analysis/backend-dependencies.txt)는 호출 파일과 대상 파일의 쌍으로 관리해요. 참조가 사라지거나 정식 의존성이 되면 해당 줄을 지우세요. 중복·미사용·신규 예외는 실패해요. 한 쌍을 지우고 다른 쌍을 넣어도 실패해요.
+
+[전환 당시 344쌍](../tools/analysis/backend-dependencies.initial.txt)은 해시로 보호하는 고정 기준입니다. 이 파일은 그대로 두고 `backend-dependencies.txt`만 줄이세요. 최초 커밋 전이나 Git 정보가 없는 배포본에서도 고정 기준 밖의 쌍은 허용하지 않아요.
+
+Git 저장소에서는 로컬에 있는 `origin/main`, `main` 순으로 병합 기준을 찾아요. 다른 대상이면 검사 전에 PowerShell에서 `$env:DESKS_BASE_REF = 'origin/release'`처럼 로컬 참조를 지정하세요. 지정한 참조가 없으면 실패해요. 병합 기준에 목록이 있으면 해당 목록과 비교해요. 기준 브랜치가 없어도 현재 브랜치의 첫 번째 부모를 따라 최근 두 번 저장된 목록과 비교해 직전 변경에서 지운 예외의 복원을 막아요.
 
 ## 테스트
 
-`npm test`는 `test/*.test.mjs`를 모두 탐색해요. 선택 환경 변수를 설정하지 않은 기본 실행에서는 실제 모델을 호출하지 않아요. 파일 하나만 확인할 때는 다음처럼 실행하세요.
+요청과 변경에 직접 해당하는 파일과 테스트 이름을 골라요. C#을 쓰는 테스트는 먼저 검사기를 빌드해요. 파일명 판정 예시는 다음과 같아요.
 
 ```powershell
-node --test test/consensus.test.mjs
+npm run build:backend
+node --test --test-name-pattern '^파일명 허용과 비공개 여부' features/files/files.test.mjs
 ```
 
-| 검증 대상 | 테스트 파일 |
+결과에서 선택한 이름이 실제로 통과했는지 확인해요. 실패했거나 관련 호출부를 찾았을 때 해당 사례로 범위를 넓혀요. 편집 보호, 종료 미확인 시 점유 유지, 중복 시작 방지는 임시 프로젝트와 DB에서 검증하세요.
+
+배포 문서의 로컬 링크와 제목 위치는 `node --test --test-name-pattern '^배포하는 개발 안내와 기능 문서' test/features.test.mjs`로 검사해요.
+
+| 명령 | 검사 범위 |
 |---|---|
-| 공책·SQLite·실행 순서, HTTP, 첨부·재개·DB 이관 | [store](../test/store.test.mjs), [server](../test/server.test.mjs), [taskdesk](../test/taskdesk.test.mjs) |
-| CLI 입력·출력, 스킬 사용 기록과 목록, 확장 목록, 주간 사용량 | [cli](../test/cli.test.mjs), [skills](../test/skills.test.mjs), [extensions](../test/extensions.test.mjs), [weekly-usage](../test/weekly-usage.test.mjs) |
-| 호출별 입력·출력·캐시 사용량, 중단·재개와 상세 활동 표시 | [호출 집계](../test/invocation-usage.test.mjs), [상세 활동 화면](../test/browser-usage.test.mjs) |
-| 방향 비교, 설계 합의, 구현 합의와 검증 근거 | [joint-design](../test/joint-design.test.mjs), [consensus](../test/consensus.test.mjs), [build](../test/build.test.mjs) |
-| Markdown, 좌석 동작, 공책·알림·이미지·미니바의 웹 화면 | [response](../test/response.test.mjs), [seat-motion](../test/seat-motion.test.mjs), [browser](../test/browser.test.mjs) |
-| 실제 계정의 CLI 왕복과 구현 합의 | [live](../test/live.test.mjs), [build-live](../test/build-live.test.mjs) |
+| `npm run contracts -- check files.path` | 지정한 판정 사례. `check`를 `interop`으로 바꾸면 .NET 직렬화 왕복도 검사해요. |
+| `npm run check:architecture` | 소유권·참조, 생성물, 공개 경로, C#과 TS의 명령·조회, 화면 요소와 전체 판정 사례 |
+| `npm run verify -- files` | 구조 검사와 해당 기능의 테스트·등록된 회귀. `files.path`를 지정해도 `files` 전체를 검사해요. |
+| `npm run verify -- changed` | 미커밋 변경과 영향받는 기능. `npm run verify:browser -- changed`는 등록된 화면 검사도 포함해요. |
+
+**전체 검사는 사용자가 요청한 경우에만 실행하세요.** `changed`는 변경 없음·Git 정보 없음·미등록 경로에서 전체 기능으로 확대돼요. `npm run verify`는 전체 등록 기능을, `npm test`는 검사기 빌드 후 `test/*.test.mjs`와 `features/*/*.test.mjs`를 실행해요.
+
+### 공유 테스트 등록
+
+`test/*.test.mjs`에 사례를 추가할 때 담당 기능의 `features/<기능>/feature.json`에 파일 경로와 동작을 구분하는 이름 앞부분을 등록하세요. [providers 예시](../features/providers/feature.json)처럼 반복 테스트는 동작을 먼저 쓰고 바뀌는 값은 뒤에 붙여요. `features.test.mjs`와 `contracts.test.mjs`는 전체 기능 검증에서 파일 단위로 실행해요.
+
+| 등록 항목 | 실행 조건 |
+|---|---|
+| `regression` | 해당 기능의 `verify`와 `verify:browser` |
+| `browser` | 해당 기능의 `verify:browser` |
+| `optional` | 실계정 등 [선택 조건](#실제-cli와-선택-검증)을 준비하고 파일과 이름을 지정해 별도 실행 |
+
+한 기능만 검증해도 [등록 검사](../tools/test-map.mjs)는 모든 공유 파일의 선언을 읽어 파일·사례 누락, 이름 불일치와 실행 조건 중복을 찾아요. [실행 검사](../tools/verify-tests.mjs)는 선택한 파일에서 등록한 이름마다 실제 통과가 있는지 확인해요.
 
 ### 브라우저 자동화
 
-Windows에서 `dotnet run --file test/minibar-smoke.cs`를 실행하면 실제 미니바 컨트롤에 보류·복귀·새 응답을 순서대로 전달해 목록, 읽지 않음 표시와 효과음 선택을 검사해요.
-
-브라우저 케이스는 Playwright로 Chromium을 실행해요. 다음 예시는 테스트 도구를 임시 폴더에 설치하고, 브라우저 케이스가 있는 파일들을 모의 AI로 확인해요. 선택 테스트 환경 변수가 설정되지 않은 새 PowerShell에서 실행하세요.
+기존 Playwright 모듈의 절대 경로를 `DESKS_PLAYWRIGHT`로 지정하세요. 설치된 Chromium 계열 브라우저를 쓰면 `DESKS_BROWSER`에 실행 파일 경로를 넣어요. 처음 준비할 때는 임시 폴더에 설치할 수 있어요.
 
 ```powershell
 $browserTools = Join-Path ([IO.Path]::GetTempPath()) 'desks-browser-tools'
 npm install --prefix $browserTools --no-save --package-lock=false playwright
 & (Join-Path $browserTools 'node_modules/.bin/playwright.cmd') install chromium
 $env:DESKS_PLAYWRIGHT = (Resolve-Path (Join-Path $browserTools 'node_modules/playwright')).Path
-node --test test/browser.test.mjs test/browser-usage.test.mjs test/extensions.test.mjs test/joint-design.test.mjs test/consensus.test.mjs test/build.test.mjs
 ```
 
-이미 설치된 Chromium 계열 브라우저를 쓰려면 `DESKS_BROWSER`에 실행 파일의 절대 경로를 지정하세요. `DESKS_SCREENSHOT`, `DESKS_OFFICE_SCREENSHOT`, `DESKS_CONSENSUS_SCREENSHOT`에 각각 출력 파일 경로를 지정하면 해당 테스트가 공책·사무실·설계 합의 화면을 저장해요.
+검사기 빌드 후 전송 중 새로고침은 `node --test --test-name-pattern '^서버가 지시를 받은 뒤 응답 전에 새로고침해도' test/browser.test.mjs`로 확인해요.
 
 ### 실제 CLI와 선택 검증
 
-아래 스위치는 각각 독립적으로 작동해요. 처음 다섯 항목은 실제 모델을 호출해 로그인한 CLI의 사용량이 발생해요. 나머지 두 항목은 로컬 격리 실행기와 DB 이관을 확인해요.
+기본 [검사기](../test/backend/Program.cs)는 설치된 CLI를 찾지 않아요. 해당 검사를 선택한 셸에만 아래 변수를 설정하세요. `DESKS_NO_PROVIDERS=1`은 C# 서버·검사기의 CLI 탐색을 꺼요. 별도 Node.js MCP 검사는 `DESKS_CODEX_TEST_CLI`로 제어해요.
 
-| 설정 | 실행 파일 | 확인 범위 |
-|---|---|---|
-| `DESKS_LIVE_TEST=1` | `test/live.test.mjs` | 실제 두 계정의 설계 → 사용자 결정 → 구현 → 리뷰 |
-| `DESKS_LIVE_CODEX=1` | `test/live.test.mjs` | 실제 Codex의 이미지·PDF 읽기, 실행 중 추가 지시와 정지 |
-| `DESKS_LIVE_CLAUDE=1` | `test/live.test.mjs` | 실제 Claude의 이미지·PDF 읽기, 후속 지시 예약과 정지 |
-| `DESKS_LIVE_JOINT=1` | `test/joint-design.test.mjs` | 실제 두 계정의 방향 비교, 교차 리뷰와 최종 정리 |
-| `DESKS_BUILD_LIVE=1` | `test/build-live.test.mjs` | Windows에서 실제 두 계정이 구현자와 검토자를 바꿔 제출·수정·승인 |
-| `DESKS_BUILD_COMMAND=1` | `test/build.test.mjs` | Windows Codex 격리 실행기에서 명령 실행·쓰기 경계·중단 검증. 모델 호출 없음 |
-| `DESKS_MIGRATION_SOURCE` | `test/taskdesk.test.mjs` | 지정한 SQLite를 읽기 전용으로 열어 임시 백업에 이관을 적용하고 행·외래 키 보존 확인 |
+| 설정 | 검사 |
+|---|---|
+| `DESKS_LIVE_TEST=1`, `DESKS_LIVE_CODEX=1`, `DESKS_LIVE_CLAUDE=1` | [실계정](../test/live.test.mjs) 두 AI 인계 또는 각 CLI의 첨부·추가 지시·정지 |
+| `DESKS_LIVE_JOINT=1`, `DESKS_BUILD_LIVE=1` | 실계정 [방향 비교](../test/joint-design.test.mjs) 또는 [구현 합의](../test/build-live.test.mjs) |
+| `DESKS_BUILD_COMMAND=1` | Windows Codex 격리 실행기로 [구현 검증](../test/build.test.mjs)·[병합 검증](../test/worktree-merge-checks.test.mjs). 샌드박스 설치 창이 뜰 수 있어요. |
+| `DESKS_MIGRATION_SOURCE` | [이관 검사](../test/taskdesk.test.mjs)에 쓸 DB 경로. 원본을 읽기 전용으로 열고 백업을 검사해요. 기본값은 [합성 공책](../features/storage/fixtures/legacy-v6.sql)이에요. |
 
-예를 들어 방향 비교를 실계정으로 검증할 때는 다음 명령으로 자식 프로세스에만 스위치를 설정해요.
-
-```powershell
-cmd.exe /d /c "set DESKS_LIVE_JOINT=1&& node --test test/joint-design.test.mjs"
-```
-
-- `DESKS_TEST_CODEX_MODEL`로 일반 왕복·방향 비교·구현 합의 테스트에 사용할 Codex 모델을 지정할 수 있어요. 각 테스트 파일에서 기본값을 확인하세요.
-- 일반 왕복은 기본적으로 Codex가 설계해요. `DESKS_LIVE_FIRST=claude`로 역할을 바꿀 수 있고, `DESKS_TEST_TMP`로 임시 Git 폴더의 상위 경로를 정할 수 있어요.
+실계정 검사는 모델 사용량이 발생해요. 두 AI 인계·방향 비교·구현 합의는 `DESKS_TEST_CODEX_MODEL`로 모델을 지정할 수 있어요. 인계 검사에서 `DESKS_LIVE_FIRST=claude`는 설계자를, `DESKS_TEST_TMP`는 임시 Git 상위 폴더를 지정해요.
 
 ### Windows 창과 트레이
 
-데스크톱 앱과 포트 43817을 사용하는 개발 서버를 모두 종료한 뒤 Windows 데스크톱 세션에서 실행하세요.
+앱을 종료하고 포트 43817을 비운 뒤 PowerShell 7.3 이상에서 실행해요. [창 검사](../test/windows-smoke.ps1)는 별도 프로필에서 CLI 탐색을 끄고 트레이 복원·알림·종료와 재시작을 확인해요.
 
 ```powershell
 dotnet build desktop/Desks.csproj -c Release
+npm run build:backend
 pwsh -NoProfile -File ./test/windows-smoke.ps1
 ```
 
-테스트는 임시 앱 데이터와 WebView2 프로필을 사용해요. 트레이 최소화·복원, 알림에서 해당 공책 열기, 종료 후 서버 정리, 같은 공책의 재실행을 검증해요. [Windows 스모크 테스트](../test/windows-smoke.ps1)
+미니바만 확인할 때는 `dotnet run --file test/minibar-smoke.cs`를 실행해요.
 
-## 코드를 바꿀 때
+## 직접 시작한 Codex에서 Desks 사용
 
-- 공책 상태는 `Store` 트랜잭션에서 갱신하고, 화면은 서버가 확정한 상태를 읽어요. 새 API가 단순 저장 작업이면 `server.mjs`의 `operations`에 연결하고, 실행 제어가 필요하면 요청 처리와 실행 펌프를 함께 확인하세요.
-- 실행을 만드는 요청에는 중복 제출을 구분할 `requestId`를 두세요. 파일을 고치는 작업은 중단 후 복구 과정에서 이전 쓰기를 그대로 반복하지 않도록 처리하세요.
-- DB 스키마를 바꾸면 신규 DB 생성과 기존 DB 이관을 함께 다루세요. `CREATE TABLE IF NOT EXISTS`는 기존 테이블의 열을 갱신하지 않아요. 열 추가, 단계 테이블 재구성 등 기존 행과 외래 키가 유지되는지 확인하세요.
-- HTTP 호환성이 바뀌면 서버의 `protocol`, 웹 앱의 `version.protocol` 비교, HTTP 테스트의 `health.protocol` 기댓값을 함께 갱신하세요.
-- 화면 문구는 한국어 해요체를 사용해요. 외부 코드·글꼴·에셋을 배포에 포함할 때는 해당 라이선스를 함께 유지하세요. [MIT 라이선스](../LICENSE) · [한국어 번역](../LICENSE.ko.md)
+Desks를 기본 포트로 열어 두고 저장소 루트에서 등록하세요. Desks가 시작한 Codex에서 운영 도구를 끄도록 등록명 `desks-local`을 유지해요.
+
+```powershell
+codex mcp add desks-local -- node (Resolve-Path ./desks-local.mjs).Path
+$desksSkillRoot = Join-Path $env:USERPROFILE '.agents/skills'
+New-Item -ItemType Directory -Force -Path $desksSkillRoot | Out-Null
+Copy-Item -Recurse -LiteralPath ./skills/desks-work -Destination $desksSkillRoot
+```
+
+새 Codex 세션에서 `$desks-work`를 선택하거나 “Desks에서 내 차례 보여줘”라고 요청하세요. 새 지시·인수인계로 재개 가능한 흐름이 끝나거나 인수인계로 질문·보류 지시가 취소될 때는 30초 안에 승인해야 해요. 확인 창이 없거나 기존 흐름을 이어갈 때는 공책에서 진행해요.
+
+도구 노출을 확인하려면 `DESKS_CODEX_TEST_CLI`에 Codex 실행 파일이나 npm 패키지의 `bin/codex.js` 절대 경로를 넣고 `node --test --test-name-pattern '^실제 Codex는 직접 실행에서만' test/desks-local.test.mjs`를 실행하세요. 직접 시작하면 4개, 내부 세션에는 0개가 표시돼요.

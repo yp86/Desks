@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Net.Http.Json;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
@@ -153,7 +154,7 @@ internal sealed class DeskWindow : Form
         try
         {
             var folder = new DirectoryInfo(AppContext.BaseDirectory);
-            while (folder != null && !File.Exists(Path.Combine(folder.FullName, "server.mjs"))) folder = folder.Parent;
+            while (folder != null && !File.Exists(Path.Combine(folder.FullName, "features", "api", "backend", "Desks.Server.csproj"))) folder = folder.Parent;
             if (folder == null) throw new InvalidOperationException(Caption("MissingFolder"));
             projectFolder = folder.FullName;
             var artwork = Path.Combine(projectFolder, "public", "brand", "startup.png");
@@ -162,13 +163,17 @@ internal sealed class DeskWindow : Form
                 using var image = Image.FromFile(artwork);
                 illustration.Image = new Bitmap(image);
             }
-            var start = new ProcessStartInfo("node", "server.mjs --native-host") {
+            status.Text = Caption("CheckingCliUpdates");
+            var configuration = typeof(DeskWindow).Assembly.GetCustomAttribute<AssemblyConfigurationAttribute>()!.Configuration;
+            var host = Path.Combine(projectFolder, "features", "api", "backend", "bin", configuration, "net10.0", "Desks.Server.exe");
+            if (!File.Exists(host)) throw new InvalidOperationException(Caption("NoServer"));
+            var start = new ProcessStartInfo(host, "--native-host") {
                 WorkingDirectory = folder.FullName, CreateNoWindow = true, UseShellExecute = false,
                 RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
                 StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
             };
             start.Environment["DESKS_WINDOWS_UI_LANGUAGE"] = CultureInfo.CurrentUICulture.Name;
-            server = Process.Start(start) ?? throw new InvalidOperationException(Caption("NoNode"));
+            server = Process.Start(start) ?? throw new InvalidOperationException(Caption("NoServer"));
             var errors = server.StandardError.ReadToEndAsync();
             var line = await server.StandardOutput.ReadLineAsync();
             if (exiting) return;
@@ -184,7 +189,8 @@ internal sealed class DeskWindow : Form
                 ApplyLanguage(saved.GetString());
             Text = Caption("OfficeTitle");
             status.Text = Caption("OpeningOffice");
-            string profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Desks", "WebView2");
+            string profile = Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA") ??
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Desks", "WebView2");
             var environment = await CoreWebView2Environment.CreateAsync(null, profile, new CoreWebView2EnvironmentOptions { Language = Culture.Name });
             if (exiting) return;
             await view.EnsureCoreWebView2Async(environment);
@@ -203,6 +209,13 @@ internal sealed class DeskWindow : Form
             core.DocumentTitleChanged += (_, _) => Text = core.DocumentTitle;
             core.ContextMenuRequested += (_, e) =>
             {
+                if (e.ContextMenuTarget.HasLinkUri && Uri.TryCreate(e.ContextMenuTarget.LinkUri, UriKind.Absolute, out var link) &&
+                    link.GetLeftPart(UriPartial.Authority) == Origin && link.AbsolutePath == "/api/project-file" && link.Query.Length > 1)
+                {
+                    var openFolder = environment.CreateContextMenuItem(Caption("OpenFileFolder"), null, CoreWebView2ContextMenuItemKind.Command);
+                    openFolder.CustomItemSelected += (_, _) => BeginInvoke(async () => await OpenFileFolder(link));
+                    e.MenuItems.Insert(0, openFolder);
+                }
                 var home = environment.CreateContextMenuItem(Caption("Office"), null, CoreWebView2ContextMenuItemKind.Command);
                 home.CustomItemSelected += (_, _) => ShowOffice();
                 var hide = environment.CreateContextMenuItem(Caption("HideToTray"), null, CoreWebView2ContextMenuItemKind.Command);
@@ -237,6 +250,26 @@ internal sealed class DeskWindow : Form
             if (exiting) return;
             MessageBox.Show(this, error.Message, Caption("OpenError"), MessageBoxButtons.OK, MessageBoxIcon.Error);
             await CloseOffice();
+        }
+    }
+
+    async Task OpenFileFolder(Uri link)
+    {
+        if (exiting) return;
+        try
+        {
+            using var http = new HttpClient();
+            http.DefaultRequestHeaders.Add("Origin", Origin);
+            using var response = await http.PostAsJsonAsync(Origin + "/api/openFileFolder" + link.Query, new { });
+            if (!response.IsSuccessStatusCode)
+            {
+                var result = await response.Content.ReadFromJsonAsync<JsonElement>();
+                throw new InvalidOperationException(result.GetProperty("error").GetString());
+            }
+        }
+        catch (Exception error)
+        {
+            if (!exiting) MessageBox.Show(this, error.Message, Caption("OpenFileFolder"), MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 

@@ -1,0 +1,72 @@
+{
+  "summary": "실행 시점과 세션에 따라 참조·첨부와 응답 형식을 고정해요.",
+  "dependsOn": ["snapshot", "files", "language", "protocol"],
+  "adapters": ["public/vendor/marked.js"],
+  "tasks": {
+    "prompt": {
+      "title": "세션 재개와 참조",
+      "at": ["backend/NotebookHistory.cs", "public static List<JObject> Entries("],
+      "caller": ["features/notebook/backend/NotebookGrants.cs", "NotebookHistory.Entries("],
+      "example": ["notebook.test.mjs", "재개 입력은"],
+      "rule": "세션을 이어갈 때 보낸 내용을 제외해요. 독립 리뷰의 입력과 첨부 범위도 확인하세요."
+    },
+    "response": {
+      "title": "결과 계약",
+      "at": ["backend/Answers.cs", "public static JObject Schema("],
+      "caller": ["features/providers/backend/CliWorkspace.cs", "Answers.Schema("],
+      "example": ["notebook.test.mjs", "일반 리뷰는"],
+      "rule": "모드별 필수 필드와 결과 해석을 함께 변경해요."
+    },
+    "upload": {
+      "title": "첨부 소속과 미전송 용량",
+      "at": ["backend/Attachments.cs", "public JObject Upload("],
+      "example": ["test/taskdesk.test.mjs", "다른 책상의 파일, 중복 요청의 첨부 변경"],
+      "caller": ["features/api/backend/Commands.cs", "store.Upload("],
+      "rule": "다른 책상의 첨부를 사용하거나 재시도에서 첨부를 바꾸지 못하게 해요."
+    },
+    "search": {
+      "title": "공책 본문 검색",
+      "at": ["backend/NotebookSearch.cs", "public static string SearchText("],
+      "example": ["test/store.test.mjs", "본문 검색은 프로젝트를"],
+      "caller": ["features/notebook/backend/Entries.cs", "NotebookSearch.SearchText("],
+      "rule": "검색 색인의 본문과 화면 표시 내용을 맞추고 이전 DB 색인도 비교해요."
+    }
+  },
+  "regression": {
+    "test/cli.test.mjs": [
+      "재개 시 새 응답", "상대 좌석과 복원된 세션은", "예약에 반복된 공책", "이미 본 질문에 답할", "같은 입력의 활성 결정과",
+      "결정 ID를 몰랐던", "첨부도 같은 세션에서", "새 세션과 재사용 세션의", "공책에만 있는 긴 설계", "목표 공책의 AI 입력에"
+    ],
+    "test/notebook-references.test.mjs": [
+      "공책 참조는 답변과 목표를 고정", "목표만 있는 공책과", "같은 공책을 두 번", "작업 흐름의 자동 리뷰에는", "공책 단위 참조는 실제",
+      "설계 합의의 단계별"
+    ],
+    "test/store.test.mjs": [
+      "본문 검색은 프로젝트를", "같은 목표에서 두 번", "양쪽 체크와 하위 일감", "새 대화 생성은 기본", "수동 이름과 일반 작업을",
+      "공책 본문 검색은 새", "joint", "consensus", "결정 최초 출처와 수동·기존", "프로젝트 제거는 해당",
+      "일감 삭제는 공책 기록과", "첫 줄 들여쓰기는 지시·추가", "기존 프로젝트에 참고", "답변이 참조하는 공책", "진행 설명은 추가 지시와",
+      "isolates task", "완료 결과는 달성한", "목표 편집은 살아남는", "공책 삭제 후에도 남은", "기존 목표를 AI가",
+      "다른 책상의 최신 기록은"
+    ],
+    "test/generated-images.test.mjs": ["Codex 완료 이미지는 현재 차례만", "파일 ID 방식은 해당", "같은 프로젝트 사본은"],
+    "test/taskdesk.test.mjs": ["다른 책상의 파일, 중복 요청의 첨부 변경"],
+    "test/browser-notebook-sharing.test.mjs": ["공책 토큰은 제목의"],
+    "test/notebook-export.test.mjs": ["Markdown 복사와", "목표 공책 내보내기에", "설계 단계의 복수 질문·선택지와", "두 번 내보낸 같은"],
+    "test/response.test.mjs": [
+      "파일 언급은 공백·괄호·구분", "언어 변경은 공책의", "파일 후보와 공책에서", "문서 제목의 책갈피는", "문서용 HTML은 정렬과",
+      "목록 줄바꿈은 선택한", "목록 Tab은 부모의", "AI 답변의 문단과", "공책의 사용자 지시와", "로컬 문서와 줄 번호를",
+      "저장된 시안 링크와", "같은 답변은 항상 같은", "같은 실행에서 지목하거나", "ASP.NET Core",
+      "plugin:skill로 기록된", "같은 실행에 ponytail-review가", "코드 블록·경로·링크는"
+    ]
+  },
+  "policies": ["backend/NotebookHistory.cs"],
+  "browser": {
+    "test/browser-notebook-search.test.mjs": ["단계 검색에서 원안·판본", "제목이 다른 완료·서랍"],
+    "test/browser-generated-images.test.mjs": ["그림 링크를 생략한 Codex 답변"],
+    "test/browser-notebook-sharing.test.mjs": ["공책 후보를 골라 고정된"],
+    "test/browser.test.mjs": [
+      "목표에서 하위 공책을", "목표 공책의 독립 전환을", "접힌 목표 공책 목록에서", "일감 제목 아래 목표는", "공책에서 설계 버튼",
+      "결정 선택지를 즉시", "묶음 답변은 질문에", "네 가지 결정을 차례로", "기존 번호 목록 결정도", "전체 추천안은 번호"
+    ]
+  }
+}

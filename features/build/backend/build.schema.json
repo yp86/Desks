@@ -1,0 +1,252 @@
+{
+  "plan": {
+    "anyOf": [
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "units": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "title": {"type": "string"},
+                "scope": {"type": "string"},
+                "editPaths": {
+                  "type": "array",
+                  "items": {"type": "string"}
+                },
+                "environment": {"type": "string"},
+                "prepare": {
+                  "type": "array",
+                  "items": {
+                    "type": "array",
+                    "items": {"type": "string"}
+                  }
+                },
+                "artifacts": {
+                  "type": "array",
+                  "items": {"type": "string"}
+                },
+                "dependsOn": {
+                  "type": "array",
+                  "items": {"type": "integer"}
+                },
+                "criteria": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {"type": "string"},
+                      "expect": {"type": "string"},
+                      "required": {"type": "boolean"},
+                      "method": {
+                        "enum": ["command", "inspect", "userCheck"],
+                        "type": "string"
+                      },
+                      "argv": {
+                        "type": "array",
+                        "items": {"type": "string"}
+                      },
+                      "inputs": {
+                        "type": "array",
+                        "items": {"type": "string"}
+                      },
+                      "contains": {"type": "string"}
+                    },
+                    "required": ["id", "expect", "required", "method", "argv", "inputs", "contains"]
+                  }
+                }
+              },
+              "required": ["title", "scope", "editPaths", "environment", "prepare", "artifacts", "dependsOn", "criteria"]
+            }
+          },
+          "issueChanges": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "issue": {"type": "string"},
+                "criterion": {
+                  "type": ["string", "null"]
+                },
+                "reason": {"type": "string"}
+              },
+              "required": ["issue", "criterion", "reason"]
+            }
+          },
+          "assumptions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "topic": {"type": "string"},
+                "choice": {"type": "string"},
+                "reason": {"type": "string"}
+              },
+              "required": ["topic", "choice", "reason"]
+            }
+          }
+        },
+        "required": ["units", "issueChanges", "assumptions"]
+      },
+      {"type": "null"}
+    ]
+  },
+  "checkPlan": {
+    "anyOf": [
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "agree": {"type": "boolean"},
+          "reason": {"type": "string"},
+          "assumptions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "topic": {"type": "string"},
+                "choice": {"type": "string"},
+                "reason": {"type": "string"}
+              },
+              "required": ["topic", "choice", "reason"]
+            }
+          }
+        },
+        "required": ["agree", "reason", "assumptions"]
+      },
+      {"type": "null"}
+    ]
+  },
+  "implement": {
+    "anyOf": [
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "report": {"type": "string"},
+          "merges": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "path": {"type": "string"},
+                "hash": {
+                  "type": ["string", "null"]
+                },
+                "reason": {"type": "string"}
+              },
+              "required": ["path", "hash", "reason"]
+            }
+          },
+          "assumptions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "topic": {"type": "string"},
+                "choice": {"type": "string"},
+                "reason": {"type": "string"}
+              },
+              "required": ["topic", "choice", "reason"]
+            }
+          }
+        },
+        "required": ["report", "merges", "assumptions"]
+      },
+      {"type": "null"}
+    ]
+  },
+  "review": {
+    "anyOf": [
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "verdict": {
+            "type": "string",
+            "enum": ["approve", "revise"]
+          },
+          "report": {"type": "string"},
+          "checks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "proof": {"type": "string"},
+                "observation": {"type": "string"}
+              },
+              "required": ["proof", "observation"]
+            }
+          },
+          "closed": {
+            "type": "array",
+            "items": {"type": "string"}
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {"type": "string"},
+                "criterion": {"type": "string"},
+                "repro": {"type": "string"},
+                "actual": {"type": "string"},
+                "expected": {"type": "string"},
+                "location": {"type": "string"},
+                "proof": {"type": "string"},
+                "cause": {
+                  "type": "string",
+                  "enum": ["work", "external", "criterion", "environment"]
+                }
+              },
+              "required": ["id", "criterion", "repro", "actual", "expected", "location", "proof", "cause"]
+            }
+          },
+          "assumptions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "topic": {"type": "string"},
+                "choice": {"type": "string"},
+                "reason": {"type": "string"}
+              },
+              "required": ["topic", "choice", "reason"]
+            }
+          }
+        },
+        "required": ["verdict", "report", "checks", "closed", "findings", "assumptions"]
+      },
+      {"type": "null"}
+    ]
+  },
+  "summary": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["title", "overview", "checks", "remaining"],
+    "properties": {
+      "title": {"type": "string"},
+      "overview": {"type": "string"},
+      "checks": {
+        "type": "array",
+        "items": {"type": "string"}
+      },
+      "remaining": {
+        "type": "array",
+        "items": {"type": "string"}
+      }
+    }
+  }
+}

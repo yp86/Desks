@@ -1,13 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, readFile, realpath, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdtemp, mkdir, readdir, rm, readFile, realpath, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import { startDesks } from './fixtures/korean-desks.mjs';
-import {characters,motions} from '../public/seat-motion.js';
-import {git} from '../build-files.mjs';
+import {characters,motions} from '../generated/office/seat-motion.js';
+import {git} from './fixtures/build-files.mjs';
+import {handoffPrompt} from '../generated/flow/task-status.js';
 
 test('새 대화는 설정한 AI와 현재 작업 폴더로 열리고 첫 지시로 제목을 붙인다',{skip:!process.env.DESKS_PLAYWRIGHT},async t=>{
   const root=await realpath(await mkdtemp(path.join(tmpdir(),'desks-new-conversation-')));
@@ -33,17 +35,17 @@ test('새 대화는 설정한 AI와 현재 작업 폴더로 열리고 첫 지시
   }
   const project=await post('createProject',{folder,name:'테스트 프로젝트'});
   await page.goto(app.url+'/#'+project.id);
-  async function checkCreationButtons(scope){
+  async function checkCreationButtons(scope,labeled=false){
     const task=scope.getByRole('button',{name:/^새 작업( 추가)?$/});
     const conversation=scope.getByRole('button',{name:'새 대화 추가',exact:true});
-    for(const [button,glyph] of [[task,'notebook-plus'],[conversation,'chat-plus']]){
+    for(const [button,glyph,text] of [[task,'notebook-plus','새 작업'],[conversation,'chat-plus','새 대화 추가']]){
       await button.locator('.i-'+glyph).waitFor();
-      assert.equal(await button.evaluate(el=>el.textContent.trim()),'');
+      assert.ok(await button.evaluate((el,[want,labeled])=>labeled?el.textContent.trim().startsWith(want):el.textContent.trim()==='',[text,labeled]));
       assert.equal(await button.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(27, 38, 51)');
     }
   }
-  await checkCreationButtons(page.locator('.view-head .actions'));
-  await checkCreationButtons(page.locator('#taskResults .block .actions'));
+  await checkCreationButtons(page.locator('.view-head .actions'),true);
+  await checkCreationButtons(page.locator('#taskResults .block .actions'),true);
   const repo=await post('connectRepository',{projectId:project.id,folder:checkout,alias:'W',name:'별도 작업',type:'checkout'});
   const source=await post('createTask',{projectId:project.id,repositoryId:repo.id,name:'기존 작업'});
   await post('move',{deskId:source.id,provider:'codex',expectedOwner:null,revision:0});
@@ -114,11 +116,748 @@ test('새 대화는 설정한 AI와 현재 작업 폴더로 열리고 첫 지시
   await page.locator('[data-row]').getByRole('button',{name:'[W] 로그인 화면 정리',exact:true}).waitFor();
 });
 
-test('일감 제목 아래 목표는 공책 스크롤 중에 고정되고 완료 체크를 보존한다',{skip:!process.env.DESKS_PLAYWRIGHT},async t=>{
+// The Desks check runs in an isolated temp folder. Use the browser tools
+// installed by the development guide when no explicit path is set.
+const goalBrowserTools=process.platform==='win32' && process.env.LOCALAPPDATA &&
+  path.join(process.env.LOCALAPPDATA,'Temp','desks-browser-tools','node_modules','playwright');
+const goalPlaywright=process.env.DESKS_PLAYWRIGHT || (goalBrowserTools && existsSync(goalBrowserTools) && goalBrowserTools);
+const goalBrowserTest={skip:!goalPlaywright};
+function launchGoalBrowser(){
+  const {chromium}=createRequire(import.meta.url)(goalPlaywright);
+  const executablePath=process.env.DESKS_BROWSER;
+  const systemChrome=process.platform==='win32' && !executablePath && !existsSync(chromium.executablePath());
+  return chromium.launch(systemChrome?{channel:'chrome'}:{executablePath});
+}
+
+const goalProviders={codex:{available:true},claude:{available:true}};
+const goalJob=(deskId,prompt)=>({deskId,prompt,provider:'codex',purpose:'chat',requestId:crypto.randomUUID()});
+function seedGoalReply(store,deskId,result){
+  const run=store.submit(goalJob(deskId,'목표를 정리해 주세요.'));
+  assert.equal(store.claim(goalProviders).id,run.id);
+  store.finish(run.id,{text:'목표를 정리했어요.',...result});
+}
+async function goalNotebookBrowser(t,{seed,execute}){
+  const root=await realpath(await mkdtemp(path.join(tmpdir(),'desks-goal-notebook-')));
+  let app,browser;
+  t.after(async()=>{await browser?.close();await app?.close();await rm(root,{recursive:true,force:true,maxRetries:5});});
+  const dbPath=path.join(root,'db');
+  const {Store}=await import('./fixtures/store.mjs');
+  const store=new Store(dbPath,'ko-KR');
+  const project=store.createProject({folder:root,name:'목표 공책 테스트'});
+  let books;
+  try{books=await seed(store,project.id,root);}
+  finally{store.close();}
+  app=await startDesks({dbPath,port:0,usage:async()=>null,inventory:async()=>({}),probe:async()=>goalProviders,
+    classify:async()=>({purpose:'chat'}),execute,
+    summarize:async()=>({title:'검증 완료',overview:'목표를 확인했어요.',checks:[],remaining:[]})});
+  browser=await launchGoalBrowser();
+  const page=await browser.newPage({viewport:{width:1400,height:900}});
+  page.setDefaultTimeout(8000);
+  async function post(action,data){
+    const response=await page.request.post(app.url+'/api/'+action,{data});
+    assert.ok(response.ok(),await response.text());
+    return (await response.json()).result;
+  }
+  const state=async (id='')=>(await page.request.get(app.url+'/api/state?deskId='+id)).json();
+  const open=async id=>page.goto(app.url+'/#'+id);
+  return {page,post,state,open,...books};
+}
+
+test('서버 버전을 확인할 수 없거나 재연결한 버전이 다르면 초안을 지키고 전송을 보류한다',goalBrowserTest,async t=>{
+  const {page,open,task}=await goalNotebookBrowser(t,{
+    seed(store,projectId){
+      const task=store.createTask({projectId,name:'버전 확인'});
+      store.move({deskId:task.id,provider:'codex',revision:0,expectedOwner:null});
+      return {task};
+    },
+    execute:async()=>({text:'호환 확인 후 접수'}),
+  });
+  // Trigger reconnects on demand while keeping actual server change events.
+  await page.addInitScript(()=>{
+    window.EventSource=class extends EventSource{
+      constructor(...args){super(...args);window.stream=this;}
+    };
+  });
+  const writes=[],reads=[];
+  page.on('request',req=>{
+    const path=new URL(req.url()).pathname;
+    if(req.method()==='POST')writes.push(path);
+    if(path==='/api/state')reads.push(path);
+  });
+  await page.route('**/api/health',route=>route.abort(),{times:1});
+  await open(task.id);
+  await page.locator('#deskContent').filter({hasText:'Desks 서버에 연결할 수 없어요'}).waitFor();
+  assert.deepEqual(reads,[]);
+  assert.deepEqual(writes,[]);
+  const input=page.locator('#message');
+  await input.fill('보존할 초안');
+  await page.waitForFunction(()=>window.stream?.readyState===EventSource.OPEN);
+  await page.route('**/api/health',route=>route.fulfill({json:{app:'Desks',protocol:1}}));
+  const reconnect=()=>page.evaluate(()=>{
+    window.stream.dispatchEvent(new Event('error'));
+    window.stream.dispatchEvent(new Event('open'));
+  });
+  await reconnect();
+  await page.locator('#offline').filter({hasText:'Desks 업데이트가 준비됐어요'}).waitFor();
+  const previous=[reads.length,writes.length];
+  await input.press('Enter');
+  assert.equal(await input.inputValue(),'보존할 초안');
+  assert.deepEqual([reads.length,writes.length],previous);
+  await page.unroute('**/api/health');
+  await reconnect();
+  await page.locator('#offline').waitFor({state:'hidden'});
+  await input.press('Enter');
+  await page.locator('.turn').filter({hasText:'호환 확인 후 접수'}).waitFor();
+  assert.equal(writes.filter(path=>path==='/api/submit').length,1);
+});
+
+for(const [kind,prompt] of [['글','  들여쓰기를 유지해 주세요.'],['첨부만','']])
+test('서버가 지시를 받은 뒤 응답 전에 새로고침해도 같은 요청만 확인한다 · '+kind,goalBrowserTest,async t=>{
+  const calls=[],bodies=[],release=Promise.withResolvers();
+  const {page,state,open,task}=await goalNotebookBrowser(t,{
+    seed(store,projectId){
+      const task=store.createTask({projectId,name:'전송 확인'});
+      store.move({deskId:task.id,provider:'codex',revision:0,expectedOwner:null});
+      return {task};
+    },
+    execute:async({run})=>{
+      calls.push(run.requestId);
+      return {text:'한 번만 접수한 결과'};
+    },
+  });
+  t.after(()=>release.resolve());
+  await open(task.id);
+  page.on('request',request=>{
+    if(request.url().endsWith('/api/submit'))bodies.push(request.postDataJSON());
+  });
+  await page.route('**/api/submit',async route=>{
+    await route.fetch();
+    await release.promise;
+    await route.abort().catch(()=>{}); // The original page may already be gone.
+  },{times:1});
+  const input=page.locator('#message'),send=page.locator('#send');
+  if(prompt){
+    await input.fill(prompt);
+    await input.press('Enter');
+  }else{
+    await input.waitFor();
+    await page.locator('#files').setInputFiles({name:'메모.txt',mimeType:'text/plain',buffer:Buffer.from('확인')});
+    await page.locator('.chip').filter({hasText:'메모.txt',hasNotText:'전송 중'}).waitFor();
+    await send.click();
+  }
+  try{
+    await page.locator('.turn').filter({hasText:'한 번만 접수한 결과'}).waitFor();
+    assert.equal(await input.isEditable(),false);
+    await page.reload();
+  }finally{release.resolve();}
+  await input.waitFor();
+  assert.equal(await input.inputValue(),prompt);
+  assert.equal(await send.innerText(),'전송 결과 확인');
+  const response=page.waitForResponse('**/api/submit');
+  await send.click();
+  assert.ok((await response).ok());
+  await page.waitForFunction(()=>!JSON.parse(sessionStorage.getItem('desks.draft.'+location.hash.slice(1)))?.retry);
+  assert.equal(await input.inputValue(),'');
+  assert.equal(bodies.length,2);
+  assert.equal(bodies[0].prompt,prompt||'첨부 자료를 확인해 주세요.');
+  assert.equal(bodies[0].files.length,prompt?0:1);
+  assert.deepEqual(bodies[0],bodies[1]);
+  assert.deepEqual(calls,[bodies[0].requestId]);
+  const snapshot=await state(task.id);
+  assert.equal(snapshot.runs.filter(run=>run.deskId===task.id).length,1);
+});
+
+test('작업 흐름을 공책에서 추가하고 결정에 답한 뒤 다른 공책에서도 다시 쓴다',goalBrowserTest,async t=>{
+  const calls=[];
+  const {page,state,open,first,second,third}=await goalNotebookBrowser(t,{
+    seed(store,projectId){
+      return {
+        first:store.createTask({projectId,name:'첫 공책'}),
+        second:store.createTask({projectId,name:'두 번째 공책'}),
+        third:store.createTask({projectId,name:'세 번째 공책'})
+      };
+    },
+    execute:async({run,snapshot})=>{
+      const firstCall=calls.every(call=>call.deskId!==run.deskId);
+      calls.push(run);
+      if(firstCall)
+        return {text:'어느 버튼을 고칠까요?',question:{text:'어느 버튼을 고칠까요?',options:['확인 버튼']}};
+      if(run.purpose==='implement')
+        return {text:'버튼 수정 완료',artifacts:{files:[{path:'button.js',before:'old',after:'new'}]}};
+      assert.equal(snapshot.entries.find(entry=>entry.id===run.refId)?.text,'버튼 수정 완료');
+      return {text:'버튼 리뷰 완료'};
+    }
+  });
+  await open(first.id);
+  const picker=page.getByRole('button',{name:'작업 방식',exact:true});
+  const add=page.getByRole('button',{name:/흐름 추가/});
+  const editor=page.getByRole('dialog',{name:'흐름 추가'});
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await page.setViewportSize({width:375,height:760});
+  await picker.click();
+  await add.click();
+  await editor.getByLabel('흐름 이름').waitFor();
+  assert.ok(await editor.getByLabel('흐름 이름').evaluate(input=>input===document.activeElement));
+  const bounds=await editor.boundingBox();
+  assert.ok(bounds.x>=0 && bounds.x+bounds.width<=375);
+  await page.keyboard.press('Escape');
+  await editor.waitFor({state:'hidden'});
+  assert.ok(await picker.evaluate(button=>button===document.activeElement));
+
+  await page.setViewportSize({width:1400,height:900});
+  await picker.click();
+  await add.click();
+  await editor.getByLabel('흐름 이름').fill('버튼 검토 흐름');
+  await editor.getByLabel('1단계 담당 AI').selectOption('codex');
+  await editor.getByLabel('2단계 담당 AI').selectOption('claude');
+  await editor.getByRole('button',{name:'흐름 저장',exact:true}).click();
+  const status=page.locator('#taskFlowStatus');
+  await status.getByText('버튼 검토 흐름 · Codex 구현 → Claude 공책 리뷰',{exact:true}).waitFor();
+  const composer=page.locator('#composer');
+  await composer.getByLabel('지시 내용').fill('첫 화면 버튼을 고쳐 주세요.');
+  await composer.getByRole('button',{name:'흐름 시작',exact:true}).click();
+  await status.getByText(/구현 단계에서 답변 대기/).waitFor();
+  assert.equal(calls.length,1);
+  assert.equal(await composer.getByLabel('답변 후 작업').count(),0);
+  await composer.getByRole('button',{name:'확인 버튼',exact:true}).click();
+  await status.getByText(/작업 흐름 완료/).waitFor();
+  assert.deepEqual(calls.map(run=>[run.provider,run.purpose]),[['codex','implement'],['codex','implement'],['claude','review']]);
+
+  await open(second.id);
+  await picker.click();
+  const saved=page.getByRole('button',{name:/^버튼 검토 흐름 /});
+  assert.equal((await saved.boundingBox()).height,(await page.locator('#designMode').boundingBox()).height);
+  await saved.click();
+  await composer.getByLabel('지시 내용').fill('두 번째 화면 버튼을 고쳐 주세요.');
+  await composer.getByRole('button',{name:'흐름 시작',exact:true}).click();
+  await status.getByText(/구현 단계에서 답변 대기/).waitFor();
+  await composer.getByRole('button',{name:'이 단계까지만',exact:true}).click();
+  await page.getByRole('dialog',{name:'이 단계까지만'}).getByRole('button',{name:'이 단계까지만',exact:true}).click();
+  await status.getByText(/이 단계까지만 마쳐요/).waitFor();
+  await composer.getByRole('button',{name:'확인 버튼',exact:true}).click();
+  await status.getByText(/구현 완료 · 남은 단계 건너뜀/).waitFor();
+  assert.equal((await state(second.id)).taskFlows.length,1);
+  assert.deepEqual(calls.slice(3).map(run=>run.purpose),['implement','implement']);
+
+  await open(third.id);
+  await picker.click();
+  await saved.click();
+  await composer.getByLabel('지시 내용').fill('세 번째 화면 버튼을 고쳐 주세요.');
+  await composer.getByRole('button',{name:'흐름 시작',exact:true}).click();
+  await status.getByText(/구현 단계에서 답변 대기/).waitFor();
+  await composer.getByRole('button',{name:'지금 중단',exact:true}).click();
+  await page.getByRole('dialog',{name:'지금 중단'}).getByRole('button',{name:'중단',exact:true}).click();
+  await status.getByText(/구현 단계에서 흐름 중단/).waitFor();
+  assert.equal((await state(third.id)).questions.find(question=>question.deskId===third.id).status,'cancelled');
+  assert.deepEqual(calls.slice(5).map(run=>run.purpose),['implement']);
+});
+
+test('작업 흐름은 새 지시 전에 확인하고 리뷰어 좌석에서도 리뷰부터 이어간다',goalBrowserTest,async t=>{
+  const calls=[];
+  const {page,post,state,open,reviewBook,newRequestBook}=await goalNotebookBrowser(t,{
+    seed(store,projectId){
+      const flow=store.createTaskFlow({requestId:crypto.randomUUID(),name:'구현 검토',
+        steps:[{purpose:'implement',provider:'codex'},{purpose:'review',provider:'claude'}]});
+      function pausedBook(name){
+        const book=store.createTask({projectId,name});
+        const run=store.startTaskFlow({flowId:flow.id,deskId:book.id,revision:book.revision,expectedOwner:book.owner,
+          requestId:crypto.randomUUID(),prompt:'안내 문구 수정'},goalProviders);
+        store.claim(goalProviders);
+        const held=store.supplement({runId:run.id,requestId:crypto.randomUUID(),text:'두 번째 화면도 수정',mode:'next'});
+        store.finish(run.id,{text:'어느 화면인가요?',question:{text:'어느 화면인가요?'}});
+        const question=store.snapshot().questions.find(q=>q.runId===run.id);
+        const answer=store.answer({questionId:question.id,text:'첫 화면'});
+        store.claim(goalProviders);
+        const result=store.finish(answer.id,{text:'첫 화면 수정 완료'});
+        return {id:book.id,resultId:result.resultEntryId,heldId:held.id};
+      }
+      return {reviewBook:pausedBook('리뷰 대기 공책'),newRequestBook:pausedBook('새 지시 공책')};
+    },
+    execute:async({run})=>{
+      calls.push([run.provider,run.purpose,run.refId]);
+      return {text:run.purpose==='review'?'첫 화면 검토 완료':'새 지시 처리 완료'};
+    }
+  });
+  await open(reviewBook.id);
+  const status=page.locator('#taskFlowStatus');
+  const composer=page.locator('#composer');
+  const resume=composer.getByRole('button',{name:'흐름 이어가기'});
+  const dialog=page.getByRole('dialog',{name:'흐름 이어가기'});
+  const finishFlow=page.getByRole('dialog',{name:'흐름을 끝내고 새 지시 보내기'});
+  await status.getByText(/구현 완료 · 보류 지시 확인 필요/).waitFor();
+  await resume.click();
+  await dialog.getByText('두 번째 화면도 수정',{exact:true}).waitFor();
+  await dialog.getByRole('button',{name:'취소',exact:true}).click();
+  assert.equal(calls.length,0);
+  const book=(await state(reviewBook.id)).tasks.find(task=>task.id===reviewBook.id);
+  await post('move',{deskId:book.id,provider:'claude',expectedOwner:'codex',revision:book.revision,cancelHeld:[reviewBook.heldId]});
+  await status.getByText(/구현 완료 · 공책 리뷰 시작 대기/).waitFor();
+  await resume.click();
+  await dialog.getByText('Claude가 완료된 결과를 이어받아 공책 리뷰 단계를 시작해요.').waitFor();
+  await dialog.getByRole('button',{name:'흐름 이어가기',exact:true}).click();
+  await status.getByText(/작업 흐름 완료/).waitFor();
+  assert.deepEqual(calls,[['claude','review',reviewBook.resultId]]);
+
+  await open(newRequestBook.id);
+  await page.getByRole('button',{name:'본문 다시 쓰기',exact:true}).click();
+  await composer.getByRole('button',{name:'보내기',exact:true}).click();
+  await finishFlow.getByText(/새 지시를 보내면 이 흐름은 끝나요/).waitFor();
+  await finishFlow.getByRole('button',{name:'취소',exact:true}).click();
+  assert.equal(await composer.getByLabel('지시 내용').inputValue(),'두 번째 화면도 수정');
+  assert.equal(calls.length,1);
+  await resume.waitFor();
+  await composer.getByLabel('지시 내용').press('Enter');
+  await finishFlow.getByRole('button',{name:'새 지시 보내기',exact:true}).click();
+  await page.getByText('새 지시 처리 완료',{exact:true}).waitFor();
+  assert.deepEqual(calls.slice(1),[['codex','chat',newRequestBook.resultId]]);
+  assert.equal((await state(newRequestBook.id)).taskFlowRun,null);
+});
+
+test('작업 흐름 편집기에서 다섯 단계를 저장하고 공책 리뷰로 시작한 뒤 저장 목록에서 삭제한다',goalBrowserTest,async t=>{
+  const calls=[];
+  const {page,state,open,empty,ready,reviewRef}=await goalNotebookBrowser(t,{
+    seed(store,projectId){
+      const empty=store.createTask({projectId,name:'결과 없는 공책'});
+      const ready=store.createTask({projectId,name:'리뷰할 공책'});
+      seedGoalReply(store,ready.id,{text:'리뷰할 결과'});
+      const reviewRef=store.snapshot({deskId:ready.id}).entries.find(entry=>entry.kind==='result').id;
+      return {empty,ready,reviewRef};
+    },
+    execute:async({run})=>{
+      calls.push(run);
+      if(calls.length===1)return {text:'검토 범위를 확인해 주세요.',question:{text:'어느 부분을 볼까요?',options:['전부']}};
+      return {text:'리뷰 완료'};
+    }
+  });
+  await open(empty.id);
+  await page.setViewportSize({width:375,height:760});
+  const picker=page.getByRole('button',{name:'작업 방식',exact:true});
+  const editor=page.getByRole('dialog',{name:'흐름 추가'});
+  await picker.click();
+  await page.getByRole('button',{name:/흐름 추가/}).click();
+  await editor.getByLabel('흐름 이름').fill('리뷰에서 시작하는 흐름');
+  await editor.getByLabel('1단계 작업 종류').selectOption('review');
+  await editor.getByLabel('2단계 작업 종류').selectOption('chat');
+  await editor.getByLabel('2단계 담당 AI').selectOption('codex');
+  await editor.getByRole('button',{name:'단계 추가 (2/5)'}).click();
+  await editor.getByLabel('3단계 작업 종류').selectOption('review');
+  assert.equal(await editor.getByLabel('3단계 담당 AI').getAttribute('aria-invalid'),'true');
+  await editor.getByText('공책 리뷰는 바로 앞 단계와 다른 AI를 선택해 주세요.').waitFor();
+  await editor.getByLabel('3단계 담당 AI').selectOption('claude');
+  await editor.getByRole('button',{name:'단계 추가 (3/5)'}).click();
+  await editor.getByRole('button',{name:'단계 추가 (4/5)'}).click();
+  const addAtLimit=editor.getByRole('button',{name:'단계 추가 (5/5)'});
+  assert.equal(await addAtLimit.isDisabled(),true);
+  await editor.getByRole('button',{name:'4단계 삭제'}).click();
+  await editor.getByRole('button',{name:'단계 추가 (4/5)'}).click();
+  const fifthPurpose=editor.getByLabel('5단계 작업 종류');
+  await fifthPurpose.selectOption('chat');
+  const fifthAi=editor.getByLabel('5단계 담당 AI');
+  const left=await fifthPurpose.boundingBox(),right=await fifthAi.boundingBox();
+  assert.ok(left.x+left.width<=right.x && left.height===right.height && right.x+right.width<=375);
+  await editor.getByRole('button',{name:'흐름 저장',exact:true}).click();
+  await page.setViewportSize({width:1400,height:900});
+  await page.locator('#taskFlowStatus').getByText(/이 공책에 리뷰할 결과가 있어야/).waitFor();
+  const composer=page.locator('#composer');
+  assert.equal(await composer.getByRole('button',{name:'리뷰할 결과 필요'}).isDisabled(),true);
+
+  const [{steps}]=(await state(empty.id)).taskFlows;
+  assert.deepEqual(steps,[
+    {purpose:'review',provider:'codex'},{purpose:'chat',provider:'codex'},
+    {purpose:'review',provider:'claude'},{purpose:'implement',provider:'codex'},{purpose:'chat',provider:'codex'}
+  ]);
+  await open(ready.id);
+  await picker.click();
+  const saved=page.getByRole('button',{name:/^리뷰에서 시작하는 흐름 /});
+  await saved.click();
+  assert.equal(await composer.getByLabel('지시 내용').inputValue(),'');
+  await composer.getByRole('button',{name:'흐름 시작',exact:true}).click();
+  await page.locator('#taskFlowStatus').getByText(/1\/5단계 · 공책 리뷰 단계에서 답변 대기/).waitFor();
+  assert.equal(calls[0].refId,reviewRef);
+  assert.equal(calls[0].purpose,'review');
+  await composer.getByRole('button',{name:'이 단계까지만',exact:true}).click();
+  await page.getByRole('dialog',{name:'이 단계까지만'}).getByRole('button',{name:'이 단계까지만',exact:true}).click();
+  await composer.getByRole('button',{name:'전부',exact:true}).click();
+  await page.locator('#taskFlowStatus').getByText(/공책 리뷰 완료 · 남은 단계 건너뜀/).waitFor();
+  assert.deepEqual(calls.map(run=>run.purpose),['review','review']);
+
+  await picker.click();
+  await page.getByRole('button',{name:'‘리뷰에서 시작하는 흐름’ 흐름 삭제',exact:true}).click();
+  await page.getByRole('dialog',{name:'흐름 삭제'}).getByRole('button',{name:'삭제',exact:true}).click();
+  await picker.click();
+  assert.equal(await saved.count(),0);
+  assert.equal((await state(ready.id)).taskFlowRun.steps.length,5);
+});
+
+test('목표에서 하위 공책을 열고 원래 목표로 돌아간다',goalBrowserTest,async t=>{
+  const title='우편 전체 수령의 보상 정합성 확보';
+  const text=title+' — 비활성 카드가 든 우편은 통째로 미수령 상태에 둡니다.\n추가로 지급 가능한 우편이 있을 때만 HasMore를 반환하는지 확인합니다.';
+  const {page,post,state,open,parent,buildChild,buildParent}=await goalNotebookBrowser(t,{
+    execute:async()=>({text:'첫 목표 실행을 기록했어요.',addedTaskGoals:['세부 경계 조건을 확인한다']}),
+    async seed(store,projectId,root){
+      const parent=store.createTask({projectId,name:'구현 콘텐츠 및 성능 종합 점검',goal:text});
+      seedGoalReply(store,parent.id,{addedTaskGoals:Array.from({length:13},(_,i)=>'검증 목표 '+(i+1))});
+      const buildParent=store.createTask({projectId,name:'구현 합의 원 공책',goal:'구현 합의 후 완료하는 목표'});
+      seedGoalReply(store,buildParent.id,{});
+      const buildChild=store.createGoalNotebook({deskId:buildParent.id,goalId:'original'});
+      await writeFile(path.join(root,'fixture.txt'),'목표 확인');
+      const build=store.startBuild({...goalJob(buildChild.id,'검증을 구현해 주세요.'),purpose:'agreedBuild',
+        expectedOwner:'codex',revision:buildChild.revision,scope:'implement',claudeCommands:true},goalProviders);
+      store.finishBuild(store.claimBuild(),{units:[{title:'목표 검증',editPaths:[],criteria:[
+        {id:'C1',method:'inspect',expect:'목표를 확인한다',required:true,inputs:['fixture.txt']}
+      ]}]});
+      store.finishBuild(store.claimBuild(),{agree:true});
+      store.finishBuild(store.claimBuild(),{version:'V1',input:'E1',report:'목표를 확인했어요.'});
+      const review=store.claimBuild();
+      store.finishBuild(review,{verdict:'approve',evidence:[{provider:review.build.provider,criterion:'C1',method:'inspect',
+        pass:true,version:'V1',input:'E1',attempt:review.build.id,observation:'목표를 확인했어요.'}]});
+      assert.equal(store.buildState(build.id).phase,'done');
+      return {parent,buildChild,buildParent};
+    }
+  });
+  const panel=page.locator('.task-goals'), heading=page.locator('.task-head h1'), message=page.locator('#message');
+  const row=panel.locator('li').filter({hasText:title});
+  const checkbox=row.getByRole('checkbox');
+  const create=row.getByRole('button',{name:'목표 공책 만들기'});
+  const linked=row.getByRole('button',{name:'목표 공책 열기'});
+  const back=page.getByRole('button',{name:parent.name,exact:true}).and(page.locator('.task-crumb button'));
+  await open(parent.id);
+  await panel.getByText('14개 중 0개 완료').waitFor();
+  await checkbox.press('Space');
+  await panel.getByText('14개 중 1개 완료').waitFor();
+  assert.equal((await state()).tasks.filter(task=>task.parentTaskId===parent.id).length,0);
+  await checkbox.press('Space');
+  await panel.getByText('14개 중 0개 완료').waitFor();
+  await checkbox.press('Tab');
+  assert.ok(await create.evaluate(el=>el===document.activeElement));
+  await page.keyboard.press('Enter');
+  await heading.getByText(title,{exact:true}).waitFor();
+  const childId=new URL(page.url()).hash.slice(1);
+  const shared=panel.locator('li').filter({hasText:'상위 목표'});
+  assert.equal(await shared.getByRole('checkbox').locator('.goal-check + span').textContent(),text);
+  assert.equal(await shared.getByRole('checkbox').getAttribute('aria-checked'),'false');
+  assert.equal(await panel.getByRole('button',{name:'목표 공책 만들기'}).count(),0);
+  const draft='#['+parent.name+' | '+parent.id+']\n\n이 목표를 진행해 주세요';
+  assert.equal(await message.inputValue(),draft);
+  assert.equal((await state(childId)).runs.filter(run=>run.deskId===childId).length,0);
+
+  await shared.getByRole('checkbox').press('Space');
+  await panel.getByText('1개 중 1개 완료').waitFor();
+  const edited=draft+'\nHasMore 조건부터 확인해 주세요.';
+  await message.fill(edited);
+  await back.press('Enter');
+  await panel.getByText('14개 중 1개 완료').waitFor();
+  await page.waitForFunction(()=>document.activeElement?.closest('[data-goal]')?.textContent.includes('HasMore'));
+  await row.getByText('첫 지시 대기',{exact:true}).waitFor();
+  await linked.press('Enter');
+  await heading.getByText(title,{exact:true}).waitFor();
+  assert.equal(await message.inputValue(),edited);
+  await page.reload();
+  await heading.getByText(title,{exact:true}).waitFor();
+  assert.equal(await message.inputValue(),edited);
+  assert.equal((await state(childId)).runs.filter(run=>run.deskId===childId).length,0);
+
+  await page.locator('#send').click();
+  await page.getByText('첫 목표 실행을 기록했어요.',{exact:true}).waitFor();
+  const sent=await state(childId);
+  const runs=sent.runs.filter(run=>run.deskId===childId);
+  assert.equal(runs.length,1);
+  const request=sent.entries.find(entry=>entry.runId===runs[0].id && entry.kind==='request');
+  assert.equal(request?.text,edited);
+  const ref=sent.notebookReferences.find(ref=>ref.requestEntryId===request.id && ref.deskId===parent.id);
+  assert.ok(ref?.entryId);
+  assert.equal(ref.unavailable,0);
+  await panel.getByRole('checkbox',{name:/세부 경계 조건/}).waitFor();
+  assert.equal(await panel.getByRole('button',{name:'목표 공책 만들기'}).count(),0);
+  await back.click();
+  await row.getByText('다음 지시 대기',{exact:true}).waitFor();
+  await page.reload();
+  await linked.waitFor();
+  const refreshed=await state(parent.id);
+  assert.deepEqual(refreshed.tasks.filter(task=>task.parentTaskId===parent.id).map(task=>task.id),[childId]);
+  await post('defer',{deskId:parent.id,deferred:true,revision:refreshed.tasks.find(task=>task.id===parent.id).revision});
+  await page.reload();
+  await linked.waitFor();
+  assert.equal(await panel.getByRole('button',{name:'목표 공책 만들기'}).count(),0);
+  await linked.click();
+  await heading.getByText(title,{exact:true}).waitFor();
+
+  await open(buildChild.id);
+  await page.locator('.build-complete-heading').waitFor();
+  await page.locator('.task-head').getByRole('button',{name:'완료 처리'}).click();
+  await page.locator('.task-head').getByRole('button',{name:'작업 다시 열기'}).waitFor();
+  const completed=(await state(buildChild.id)).tasks;
+  assert.equal(completed.find(task=>task.id===buildChild.id).done,true);
+  assert.equal(completed.find(task=>task.id===buildParent.id).goalItems[0].done,true);
+});
+
+test('목표 공책의 독립 전환을 확인하고 남은 체크 근거를 읽는다',goalBrowserTest,async t=>{
+  const reason='실행에서 HasMore 경계 조건을 확인했어요.';
+  const {page,post,state,open,parent,first,second,editParent,editChild}=await goalNotebookBrowser(t,{
+    execute:async({run,snapshot})=>({text:'체크 근거를 남겼어요.',completedTaskGoals:[
+      {id:snapshot.tasks.find(task=>task.id===run.deskId).parentGoalId,reason}
+    ]}),
+    seed(store,projectId){
+      const create=(name,goal)=>store.createTask({projectId,name,goal});
+      const link=(task,goalId='original')=>store.createGoalNotebook({deskId:task.id,goalId});
+      const parent=create('보상 검증 원 공책','처음 정한 목표');
+      seedGoalReply(store,parent.id,{addedTaskGoals:['AI로 추가한 목표']});
+      const added=store.snapshot().tasks.find(task=>task.id===parent.id).goalItems.find(goal=>goal.addedBy);
+      const editParent=create('편집으로 분리할 원 공책','보존할 편집 목표');
+      return {parent,first:link(parent),second:link(parent,added.id),editParent,editChild:link(editParent)};
+    }
+  });
+  const dialog=page.locator('#modal[open]'), impact=dialog.locator('#goalNotebookImpact');
+  const save=()=>dialog.locator('#confirm').click();
+  const cancel=()=>dialog.locator('#dismiss').click();
+  const edit=async text=>{
+    await page.getByRole('button',{name:'정보 수정',exact:true}).click();
+    await dialog.locator('[name="goal"]').fill(text);
+    await save();
+  };
+  const remove=()=>page.getByRole('button',{name:'일감 삭제',exact:true}).click();
+  const book=async id=>(await state()).tasks.find(task=>task.id===id);
+  const independent='다음 목표 공책이 독립 공책으로 바뀌어요.';
+  await open(parent.id);
+  await edit('AI로 추가한 목표');
+  await impact.getByText('두 목표 공책이 같은 목표에 연결돼요.').waitFor();
+  assert.deepEqual(await impact.locator('li').allTextContents(),[first.name,second.name]);
+  assert.equal((await book(parent.id)).goal,'처음 정한 목표');
+  await cancel();
+
+  const run=await post('submit',goalJob(second.id,'목표 체크 근거를 남겨 주세요.'));
+  await open(second.id);
+  await page.getByText('체크 근거를 남겼어요.',{exact:true}).waitFor();
+  await remove();
+  await dialog.getByRole('heading',{name:'일감 삭제'}).waitFor();
+  assert.equal(await impact.getByText(independent).count(),0);
+  await save();
+  await dialog.waitFor({state:'hidden'});
+  assert.equal(await book(second.id),undefined);
+  assert.equal((await state()).runs.some(item=>item.id===run.id),false);
+
+  await open(parent.id);
+  await edit('AI로 추가한 목표');
+  await dialog.waitFor({state:'hidden'});
+  assert.equal((await book(parent.id)).goal,'AI로 추가한 목표');
+  await edit('');
+  await dialog.waitFor({state:'hidden'});
+  assert.equal((await book(parent.id)).goal,'');
+  assert.equal((await book(first.id)).parentTaskId,parent.id);
+  const checked=page.locator('.task-goals li').filter({hasText:'AI로 추가한 목표'});
+  await checked.getByText('Codex 체크',{exact:true}).waitFor();
+  await checked.getByRole('button',{name:'체크 근거'}).press('Enter');
+  await dialog.getByText(reason,{exact:true}).waitFor();
+  await cancel();
+
+  await open(editParent.id);
+  await page.locator('.task-goals').getByRole('checkbox').press('Space');
+  await page.locator('.task-goals').getByText('1개 중 1개 완료').waitFor();
+  await edit('');
+  await impact.getByText(independent).waitFor();
+  await impact.getByText(editChild.name,{exact:true}).waitFor();
+  await cancel();
+  assert.equal((await book(editChild.id)).parentTaskId,editParent.id);
+  assert.equal((await book(editParent.id)).goal,'보존할 편집 목표');
+  await edit('');
+  await impact.getByText(independent).waitFor();
+  await save();
+  await dialog.waitFor({state:'hidden'});
+  const detached=await book(editChild.id);
+  assert.equal(detached.parentTaskId,null);
+  assert.equal(detached.goalItems[0].text,'보존할 편집 목표');
+  assert.equal(detached.goalItems[0].done,true);
+
+  await open(parent.id);
+  await remove();
+  await impact.getByText(independent).waitFor();
+  assert.deepEqual(await impact.locator('li').allTextContents(),[first.name]);
+  await cancel();
+  assert.equal((await book(first.id)).parentTaskId,parent.id);
+  await remove();
+  await impact.getByText(independent).waitFor();
+  await save();
+  await dialog.waitFor({state:'hidden'});
+  assert.equal(await book(parent.id),undefined);
+  assert.equal((await book(first.id)).parentTaskId,null);
+  await open(first.id);
+  await checked.getByText('Codex 체크',{exact:true}).waitFor();
+  await checked.getByRole('button',{name:'체크 근거'}).click();
+  await dialog.getByText(reason,{exact:true}).waitFor();
+});
+
+test('접힌 목표 공책 목록에서 확인할 하위를 열고 검색한다',goalBrowserTest,async t=>{
+  const release=Promise.withResolvers();
+  t.after(()=>release.resolve({text:'진행 건수 확인을 마쳤어요.'}));
+  const {page,post,state,open,projectId,parent,children}=await goalNotebookBrowser(t,{
+    execute:()=>release.promise,
+    seed(store,projectId){
+      const parent=store.createTask({projectId,name:'보상 검증 원 공책',goal:'선택한 목표'});
+      seedGoalReply(store,parent.id,{addedTaskGoals:[
+        '지급 범위 결정','실행 실패 점검','재시도 방식 결정','종료 상태 점검','집계 검증','아직 열지 않은 목표'
+      ]});
+      const goals=store.snapshot().tasks.find(task=>task.id===parent.id).goalItems;
+      const children=[...goals].reverse().map(goal=>store.createGoalNotebook({deskId:parent.id,goalId:goal.id})).reverse();
+      const start=(child,purpose='chat')=>{
+        const run=store.submit({...goalJob(child.id,'목표를 확인해 주세요.'),purpose});
+        assert.equal(store.claim(goalProviders).id,run.id);
+        return run.id;
+      };
+      store.finish(start(children[1]),{text:'어떤 보상을 포함할까요?',question:{text:'지급 범위는 어디까지인가요?'}});
+      store.finish(start(children[2]),{status:'failed',text:'실행을 완료하지 못했어요.'});
+      store.finish(start(children[3]),{text:'다시 실행할 방식이 필요해요.',question:{text:'어떤 방식으로 재시도할까요?'}});
+      start(children[4],'implement');
+      assert.equal(store.recover(),1);
+      // Keep this parent older than the three completed notebooks in the preview.
+      store.db.prepare('UPDATE entries SET createdAt=? WHERE deskId=?').run('2020-01-01T00:00:00.000Z',parent.id);
+      for(let i=1;i<=3;i++){
+        const filler=store.createTask({projectId,name:'최근 완료 공책 '+i,goal:'검증을 완료합니다.'});
+        store.complete({deskId:filler.id});
+      }
+      return {projectId,parent,children};
+    }
+  });
+  const [selected,firstDecision,failed,secondDecision,uncertain,running,quiet]=children;
+  const nav=page.locator('#navigation');
+  const projectButton=nav.locator(`[data-action="toggleProject"][data-id="${projectId}"]`);
+  const projectNav=nav.locator(`[data-nav-project="${projectId}"]`);
+  const bundle=projectNav.locator(`[data-action="toggleGoalNotebooks"][data-id="${parent.id}"]`);
+  const childPanel=projectNav.locator(`[id="nav-goals-${parent.id}"]`);
+  const parentRow=projectNav.locator(`.nav-task[data-id="${parent.id}"]`);
+  const childRow=child=>childPanel.locator(`.nav-task[data-id="${child.id}"]`);
+  const heading=page.locator('.task-head h1');
+  const filter=group=>page.locator(`#taskFilters [data-id="${group}"]`);
+  const assertChildren=async expected=>{
+    assert.deepEqual(await childPanel.locator('.nav-task').evaluateAll(rows=>rows.map(row=>row.dataset.id)),expected.map(child=>child.id));
+    for(const child of children){
+      assert.equal(await projectNav.locator(`.nav-task[data-id="${child.id}"]`).count(),Number(expected.includes(child)));
+    }
+    assert.equal(await parentRow.count(),1);
+    assert.equal(await childPanel.evaluate(el=>el.parentElement.previousElementSibling?.dataset.id),parent.id);
+  };
+  const openChild=async child=>{
+    await childRow(child).click();
+    await heading.getByText(child.name,{exact:true}).waitFor();
+    assert.equal(await childRow(child).getAttribute('aria-current'),'page');
+  };
+
+  await open(selected.id);
+  await bundle.getByText('목표 공책 7개',{exact:true}).waitFor();
+  assert.equal(await bundle.getAttribute('aria-expanded'),'true');
+  assert.equal(await projectNav.locator('.nav-group.wait > small').innerText(),'대기 1');
+  assert.equal(await projectNav.locator('.nav-group.attention').count(),0);
+  await assertChildren(children);
+  const parentX=await parentRow.locator('.nav-task-name').evaluate(el=>el.getBoundingClientRect().left);
+  assert.ok(await childRow(selected).locator('.nav-task-name').evaluate(el=>el.getBoundingClientRect().left)>parentX);
+  const attention=[
+    [firstDecision,'결정 필요'],[failed,'실행 실패'],[secondDecision,'결정 필요'],[uncertain,'종료 확인 필요']
+  ];
+  for(const [child,label] of [[selected,'첫 지시 대기'],...attention]){
+    assert.equal(await childRow(child).locator('small').innerText(),label);
+  }
+  await post('submit',goalJob(running.id,'프로젝트의 진행 건수를 세어 주세요.'));
+  await childRow(running).getByText('대화·설계 중',{exact:true}).waitFor();
+  await projectButton.click();
+  await projectButton.getByText('진행 1',{exact:true}).waitFor();
+  await projectButton.getByText('확인 4',{exact:true}).waitFor();
+  await projectButton.click();
+  await filter('run').getByText('1',{exact:true}).waitFor();
+  await filter('attention').getByText('4',{exact:true}).waitFor();
+  release.resolve({text:'진행 건수 확인을 마쳤어요.'});
+
+  const visible=attention.map(([child])=>child);
+  const openPinnedChildren=async()=>{
+    await open(selected.id);
+    await heading.getByText(selected.name,{exact:true}).waitFor();
+    await assertChildren([selected,...visible]);
+    await openChild(selected);
+    for(const child of visible) await openChild(child);
+  };
+  await openChild(selected);
+  await bundle.press('Enter');
+  assert.equal(await bundle.getAttribute('aria-expanded'),'false');
+  assert.ok(await bundle.evaluate(el=>document.activeElement===el));
+  await assertChildren([selected,...visible]);
+  await page.reload();
+  await childRow(selected).waitFor();
+  assert.equal(await bundle.getAttribute('aria-expanded'),'false');
+  await assertChildren([selected,...visible]);
+  for(const [child] of attention) await openChild(child);
+  await assertChildren(visible);
+  await parentRow.click();
+  await heading.getByText(parent.name,{exact:true}).waitFor();
+  assert.equal(await bundle.getAttribute('aria-expanded'),'false');
+  await bundle.click();
+  await childRow(quiet).waitFor();
+  await assertChildren(children);
+
+  await post('complete',{deskId:parent.id});
+  const done=projectNav.locator('.nav-group.done');
+  const doneToggle=done.locator('[data-action="toggleGroup"]');
+  await doneToggle.getByText('완료 4',{exact:true}).waitFor();
+  assert.equal(await doneToggle.getAttribute('aria-expanded'),'false');
+  assert.equal(await done.locator('.nav-task').count(),1+visible.length);
+  assert.equal(await done.locator(`.nav-task[data-id="${parent.id}"]`).count(),1);
+  await openPinnedChildren();
+  await doneToggle.click();
+  const preview=done.locator(`[id="nav-done-${projectId}"] .nav-task`);
+  assert.equal(await preview.count(),3);
+  assert.deepEqual((await preview.locator('.nav-task-name').allTextContents()).sort(),[
+    '최근 완료 공책 1','최근 완료 공책 2','최근 완료 공책 3'
+  ]);
+  await assertChildren(visible);
+  await openPinnedChildren();
+
+  await post('complete',{deskId:parent.id,done:false});
+  const revision=(await state()).tasks.find(task=>task.id===parent.id).revision;
+  await post('defer',{deskId:parent.id,deferred:true,revision});
+  const drawer=projectNav.locator('.nav-group.deferred');
+  const drawerToggle=drawer.locator('[data-action="toggleGroup"]');
+  await drawerToggle.getByText('서랍 1',{exact:true}).waitFor();
+  assert.equal(await drawerToggle.getAttribute('aria-expanded'),'false');
+  assert.equal(await drawer.locator(`.nav-task[data-id="${parent.id}"]`).count(),1);
+  await openPinnedChildren();
+  await drawerToggle.click();
+  await childRow(quiet).waitFor();
+  assert.equal(await bundle.getAttribute('aria-expanded'),'true');
+  await assertChildren(children);
+  await bundle.click();
+
+  await open(projectId);
+  const search=page.locator('#taskSearch'), taskResults=page.locator('#taskResults');
+  const result=taskResults.locator(`[data-row="${secondDecision.id}"]`);
+  await search.fill('어떤 방식으로 재시도할까요?');
+  const record=page.locator(`#notebookSearchResults [data-desk="${secondDecision.id}"]`);
+  await record.getByText('원 공책 · '+parent.name,{exact:true}).waitFor();
+  await search.fill(secondDecision.name);
+  await result.getByText('원 공책 · '+parent.name,{exact:true}).waitFor();
+  assert.equal(await taskResults.locator('[data-row]').count(),1);
+  await filter('run').click();
+  await taskResults.getByText('일치하는 작업 이름이 없어요.',{exact:true}).waitFor();
+  await filter('attention').click();
+  await result.getByText('결정 필요',{exact:true}).waitFor();
+  await result.getByRole('button',{name:secondDecision.name,exact:true}).click();
+  await heading.getByText(secondDecision.name,{exact:true}).waitFor();
+  assert.equal(new URL(page.url()).hash,'#'+secondDecision.id);
+
+  await post('language',{language:'en'});
+  await bundle.getByText('7 goal notebooks',{exact:true}).waitFor();
+  assert.equal(await bundle.getAttribute('aria-expanded'),'false');
+  for(const [child,label] of [[firstDecision,'Decision needed'],[failed,'Run failed'],[uncertain,'Verify exit']]){
+    await childRow(child).getByText(label,{exact:true}).waitFor();
+  }
+  await bundle.press('Enter');
+  await childRow(quiet).getByText('Awaiting first instruction',{exact:true}).waitFor();
+  await open(projectId);
+  await search.fill(secondDecision.name);
+  await result.getByText('Parent notebook · '+parent.name,{exact:true}).waitFor();
+});
+
+test('일감 제목 아래 목표는 공책 스크롤 중에 고정되고 완료 체크를 보존한다',goalBrowserTest,async t=>{
   const root=await realpath(await mkdtemp(path.join(tmpdir(),'desks-task-goals-')));
   let app,browser;
   t.after(async()=>{await browser?.close();await app?.close();await rm(root,{recursive:true,force:true,maxRetries:5});});
-  app=await startDesks({dbPath:path.join(root,'db'),port:0,usage:async()=>null,
+  app=await startDesks({dbPath:path.join(root,'db'),port:0,usage:async()=>null,inventory:async()=>({}),
     probe:async()=>({codex:{available:true},claude:{available:true}}),
     execute:async({run,snapshot})=>{
       const goals=snapshot.tasks.find(item=>item.id===run.deskId).goalItems;
@@ -127,8 +866,7 @@ test('일감 제목 아래 목표는 공책 스크롤 중에 고정되고 완료
       const sort=goals.find(goal=>goal.text==='정렬 확인');
       return {text:'정렬을 검증했어요.',addedTaskGoals:['검색 확인','필터 확인'],completedTaskGoals:[{id:sort.id,reason:'정렬을 검증했어요.'}]};
     }});
-  const {chromium}=createRequire(import.meta.url)(process.env.DESKS_PLAYWRIGHT);
-  browser=await chromium.launch({executablePath:process.env.DESKS_BROWSER});
+  browser=await launchGoalBrowser();
   const page=await browser.newPage({viewport:{width:1400,height:900}});
   page.setDefaultTimeout(8000);
   async function post(action,data){
@@ -223,6 +961,42 @@ test('첫 화면을 기다리는 동안 첨부 그림과 안내를 표시하고 
   assert.equal(await loading.count(),0);
 });
 
+test('CLI 업데이트 확인 실패를 AI별로 알리고 저장된 공책은 새로고침해도 열 수 있다',{skip:!process.env.DESKS_PLAYWRIGHT},async t=>{
+  const root=await mkdtemp(path.join(tmpdir(),'desks-startup-warning-'));
+  let app,browser;
+  t.after(async()=>{await browser?.close();await app?.close();await rm(root,{recursive:true,force:true});});
+  const dbPath=path.join(root,'db');
+  const {Store}=await import('./fixtures/store.mjs');
+  const store=new Store(dbPath,'ko-KR');
+  const project=store.createProject({folder:root});
+  const task=store.createTask({projectId:project.id,name:'기존 공책'});
+  store.submit({deskId:task.id,provider:'codex',purpose:'design',prompt:'기존 요청',requestId:crypto.randomUUID()});
+  store.finish(store.claim({}).id,{text:'미리 저장한 답변'});
+  store.close();
+  app=await startDesks({dbPath,port:0,usage:async()=>null,
+    prepareProviders:async()=>[
+      {label:'Codex',detail:'시간 제한을 초과했어요.'},
+      {label:'Claude',detail:'업데이트 서버에 연결할 수 없어요.'}
+    ],probe:async()=>({codex:{available:true},claude:{available:false}})});
+  const {chromium}=createRequire(import.meta.url)(process.env.DESKS_PLAYWRIGHT);
+  browser=await chromium.launch({executablePath:process.env.DESKS_BROWSER});
+  const page=await browser.newPage();
+  page.setDefaultTimeout(8000);
+  await page.goto(app.url+'/#'+task.id);
+  const warning=page.getByRole('dialog',{name:'CLI 업데이트 확인에 실패했어요.'});
+  await warning.waitFor();
+  assert.deepEqual(await warning.getByRole('listitem').allTextContents(),[
+    'Codex · 시간 제한을 초과했어요.','Claude · 업데이트 서버에 연결할 수 없어요.'
+  ]);
+  await warning.getByText('사용 가능한 AI는 ‘AI 연결’에서 확인해 주세요.',{exact:false}).waitFor();
+  await warning.getByRole('button',{name:'닫기',exact:true}).last().click();
+  const answer=page.locator('#deskContent').getByText('미리 저장한 답변',{exact:true});
+  await answer.waitFor();
+  await page.reload();
+  await answer.waitFor();
+  assert.equal(await warning.count(),0);
+});
+
 test('프로젝트 참고 폴더 탭에서 기존 등록을 확인하고 폴더를 추가·수정·해제한다',{skip:!process.env.DESKS_PLAYWRIGHT},async t=>{
   const root=await realpath(await mkdtemp(path.join(tmpdir(),'desks-reference-ui-')));
   const projectFolder=path.join(root,'server'),planning=path.join(root,'planning'),client=path.join(root,'client'),source=path.join(client,'src');
@@ -244,7 +1018,10 @@ test('프로젝트 참고 폴더 탭에서 기존 등록을 확인하고 폴더�
   assert.doesNotMatch(await dialog.innerText(),/참고 폴더|기획 문서/);
   await dialog.getByRole('button',{name:'닫기',exact:true}).last().click();
   const tab=page.getByRole('button',{name:'참고 폴더',exact:true});
-  assert.equal(await tab.evaluate(button=>button.previousElementSibling?.textContent),'프로젝트 결정');
+  assert.deepEqual(await tab.evaluate(button=>[
+    button.previousElementSibling?.previousElementSibling?.textContent,
+    button.previousElementSibling?.textContent, button.textContent,
+  ]),['프로젝트 결정','내 작업 방식','참고 폴더']);
   await tab.click();
   const rows=page.locator('li.reference-folder');
   const planningRow=rows.filter({hasText:'기획 문서'});
@@ -700,6 +1477,58 @@ test('공책 WAV 링크는 바로 재생하고 재생할 수 없을 때만 파�
   assert.deepEqual(revealed,[broken]);
 });
 
+test('프로젝트 제거는 취소와 실행 중 차단을 지원하고 확인하면 사무실로 돌아간다',{skip:!process.env.DESKS_PLAYWRIGHT},async t=>{
+  const root=await mkdtemp(path.join(tmpdir(),'desks-delete-project-'));
+  const outcome=Promise.withResolvers();
+  let app,browser;
+  t.after(async()=>{outcome.resolve({text:'실행 완료'});await browser?.close();await app?.close();await rm(root,{recursive:true,force:true,maxRetries:5});});
+  app=await startDesks({dbPath:path.join(root,'db'),port:0,usage:async()=>null,execute:()=>outcome.promise,
+    probe:async()=>({codex:{available:true}})});
+  const {chromium}=createRequire(import.meta.url)(process.env.DESKS_PLAYWRIGHT);
+  browser=await chromium.launch({executablePath:process.env.DESKS_BROWSER});
+  const page=await browser.newPage();
+  page.setDefaultTimeout(8000);
+  async function post(action,data){
+    const response=await page.request.post(app.url+'/api/'+action,{data});
+    assert.ok(response.ok(),await response.text());
+    return (await response.json()).result;
+  }
+  const project=await post('createProject',{folder:root,name:'제거할 프로젝트'});
+  const other=path.join(root,'other');
+  await mkdir(other);
+  const kept=await post('createProject',{folder:other,name:'남길 프로젝트'});
+  const task=await post('createTask',{projectId:project.id,name:'제거할 공책'});
+  const run=await post('submit',{deskId:task.id,provider:'codex',purpose:'chat',prompt:'메모 확인',requestId:crypto.randomUUID()});
+
+  await page.goto(app.url+'/#'+project.id);
+  const remove=page.getByRole('button',{name:'프로젝트 제거',exact:true});
+  const dialog=page.getByRole('dialog');
+  await remove.click();
+  assert.match(await dialog.innerText(),/제거할 프로젝트.*공책.*복구할 수 없어요/s);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({state:'hidden'});
+  assert.equal(new URL(page.url()).hash,'#'+project.id);
+  await remove.click();
+  await dialog.locator('#confirm').click();
+  await dialog.getByText('실행을 중단하거나 종료를 확인한 뒤 프로젝트를 제거해 주세요.').waitFor();
+
+  outcome.resolve({text:'실행 완료'});
+  await page.waitForFunction(async ({id})=>{
+    const state=await (await fetch('/api/state')).json();
+    return state.runs.find(run=>run.id===id)?.status==='completed';
+  },run);
+  await dialog.locator('#confirm').click();
+  await page.waitForURL('**/#office');
+  await page.locator('.office-grid').getByRole('button',{name:kept.name}).waitFor();
+  await page.getByRole('button',{name:project.name,exact:true}).first().waitFor({state:'hidden'});
+  const state=await (await page.request.get(app.url+'/api/state')).json();
+  assert.deepEqual(state.projects.map(p=>p.id),[kept.id]);
+  assert.equal(state.tasks.some(row=>row.id===task.id),false);
+  await page.reload();
+  await page.locator('.office-grid').getByRole('button',{name:kept.name}).waitFor();
+  assert.equal(await page.getByRole('button',{name:project.name,exact:true}).count(),0);
+});
+
 test('일감 삭제 아이콘에서 취소하면 초안을 보존하고 확인하면 프로젝트 목록으로 돌아간다',{skip:!process.env.DESKS_PLAYWRIGHT},async t=>{
   const root=await mkdtemp(path.join(tmpdir(),'desks-delete-task-'));
   const result=Promise.withResolvers();
@@ -741,11 +1570,20 @@ test('일감 삭제 아이콘에서 취소하면 초안을 보존하고 확인�
   assert.equal(await message.inputValue(),'아직 보내지 않은 메모');
   assert.equal(new URL(page.url()).hash,'#'+task.id);
   await remove.click();
+  // The project list must not resurrect a deleted notebook while the next
+  // state read is in flight. Keep the response pending until the DOM agrees.
+  const stateRead=Promise.withResolvers();
+  await page.route('**/api/state?*',async route=>{
+    await stateRead.promise;
+    await route.continue();
+  });
+  t.after(()=>stateRead.resolve());
   await dialog.locator('#confirm').click();
   await page.waitForURL('**/#'+project.id);
   const rows=page.locator('#taskResults');
   await rows.getByRole('button',{name:keep.name,exact:true}).waitFor();
   assert.equal(await rows.getByRole('button',{name:task.name,exact:true}).count(),0);
+  stateRead.resolve();
   const state=await (await page.request.get(app.url+'/api/state')).json();
   assert.deepEqual(state.tasks.map(t=>t.id),[keep.id]);
 });
@@ -850,10 +1688,15 @@ test('질문이 열린 채팅 설계를 서랍에서 읽고 꺼내 원래 질문
     for(const width of [320,390,1280]){
       await page.setViewportSize({width,height:800});
       const rect=await button.boundingBox();
-      const addTask=await page.locator('.crumb').getByRole('button',{name:'새 작업 추가'}).boundingBox();
+      const actions=page.locator('.crumb');
+      const exported=await actions.getByRole('button',{name:'공책 내보내기'}).boundingBox();
+      const addTask=await actions.getByRole('button',{name:'새 작업 추가'}).boundingBox();
       assert.ok(rect.x>=0 && addTask.x+addTask.width<=width);
-      assert.ok(addTask.x>=rect.x+rect.width && addTask.x-rect.x-rect.width<=10);
-      assert.ok(Math.abs(rect.y+rect.height/2-addTask.y-addTask.height/2)<=1);
+      for(const [left,right] of [[rect,exported],[exported,addTask]]){
+        const gap=right.x-left.x-left.width;
+        assert.ok(gap>=0 && gap<=10);
+        assert.ok(Math.abs(left.y+left.height/2-right.y-right.height/2)<=1);
+      }
       boxes.push(rect);
     }
     return boxes;
@@ -914,6 +1757,196 @@ test('질문이 열린 채팅 설계를 서랍에서 읽고 꺼내 원래 질문
   await shelve.waitFor();
   await page.locator('.view-head').getByText('다음 지시 대기').waitFor();
   assert.equal(calls,2);
+});
+
+test('책상 말풍선은 말을 걸거나 새 기록이 생길 때 뜨고 정확한 기록을 연다',{skip:!process.env.DESKS_PLAYWRIGHT},async t=>{
+  const root=await mkdtemp(path.join(tmpdir(),'desks-seat-bubble-'));
+  let browser,app;
+  t.after(async()=>{await browser?.close();await app?.close();await rm(root,{recursive:true,force:true,maxRetries:5});});
+  app=await startDesks({dbPath:path.join(root,'db'),port:0,usage:async()=>null,
+    probe:async()=>({codex:{available:true},claude:{available:true}}),
+    execute:async({run})=>run.prompt==='물어보기'?{text:'결정해 주세요.',question:{text:'어느 쪽인가요?',options:['가','나']}}:
+      run.prompt==='실패 기록 만들기'?{status:'failed',text:'실패 사유가 여기에 있어요.'}:
+      run.prompt==='긴 답변 만들기'?{text:'긴 답변의 시작입니다.\n\n'+('본문입니다.\n\n'.repeat(70))+'긴 답변의 끝입니다.'}:
+      {text:'저장된 최종 답변이에요.'}});
+  const {chromium}=createRequire(import.meta.url)(process.env.DESKS_PLAYWRIGHT);
+  browser=await chromium.launch({executablePath:process.env.DESKS_BROWSER});
+  const page=await browser.newPage();
+  page.setDefaultTimeout(8000);
+  await page.addInitScript(()=>{document.hasFocus=()=>true;});
+  async function post(action,data){
+    const res=await page.request.post(app.url+'/api/'+action,{data});
+    assert.ok(res.ok(),await res.text());
+    return (await res.json()).result;
+  }
+  const project=await post('createProject',{folder:root});
+  const task=await post('createTask',{projectId:project.id,name:'말풍선 공책'});
+  await post('move',{deskId:task.id,provider:'codex',expectedOwner:null,revision:0});
+  async function submit(prompt){
+    const state=await (await page.request.get(app.url+'/api/state?deskId='+task.id)).json();
+    const {revision}=state.tasks.find(t=>t.id===task.id);
+    return post('submit',{deskId:task.id,provider:'codex',purpose:'design',prompt,
+      expectedOwner:'codex',revision,requestId:crypto.randomUUID()});
+  }
+  await page.goto(app.url+'/#'+task.id);
+  const codex=page.getByRole('button',{name:'Codex에게 말 걸기'});
+  const bubble=page.locator('.studio .desk-bubble');
+  await codex.waitFor();
+  assert.equal(await bubble.count(),0);
+  await codex.press('Enter');
+  await page.getByText('눈은 감았지만 자리를 비운 건 아니에요.',{exact:true}).waitFor();
+  await codex.click();
+  await page.getByText('책상 위 공책은 제가 보고 있어요.',{exact:true}).waitFor();
+
+  const run=await submit('물어보기');
+  const question=page.getByRole('button',{name:/여기서 어느 쪽으로 갈까요/});
+  await question.waitFor();
+  assert.equal(await page.locator('#notice').isVisible(),false);
+  await question.click();
+  const questionEntry=page.locator(`#turn-${run.id} [data-outcome]`);
+  assert.match(await questionEntry.textContent(),/어느 쪽인가요/);
+  await questionEntry.and(page.locator(':focus')).waitFor();
+  await questionEntry.getByRole('button',{name:'가',exact:true}).click();
+  const completed=page.getByRole('button',{name:/마지막 줄까지 썼어요/});
+  await completed.click();
+  await page.waitForFunction(()=>document.activeElement?.matches('[data-outcome]') && document.activeElement.textContent.includes('저장된 최종 답변이에요.'));
+  await page.reload();
+  await page.getByText('저장된 최종 답변이에요.',{exact:true}).waitFor();
+  assert.equal(await bubble.count(),0);
+
+  const failed=await submit('실패 기록 만들기');
+  await page.getByRole('button',{name:/중간에 멈췄어요/}).click();
+  assert.match(await page.locator(`#turn-${failed.id} [data-outcome]:focus`).textContent(),/실패 사유가 여기에 있어요/);
+  const toggle=page.getByRole('button',{name:'책상 말풍선',exact:true});
+  await toggle.click();
+  await page.reload();
+  await toggle.and(page.locator('[aria-pressed="false"]')).waitFor();
+  assert.equal(await page.locator('.studio .seat-figure').count(),2);
+  assert.equal(await codex.count(),0);
+  await submit('긴 답변 만들기');
+  const replyEnd=page.getByText('긴 답변의 끝입니다.',{exact:true});
+  await replyEnd.waitFor();
+  await toggle.click();
+  await page.setViewportSize({width:620,height:700});
+  await replyEnd.scrollIntoViewIfNeeded();
+  await page.waitForFunction(()=>document.querySelector('.studio').getBoundingClientRect().bottom<=document.querySelector('#deskContent').getBoundingClientRect().top);
+  await submit('실패 기록 만들기');
+  await page.locator('#notice').filter({hasText:/Codex 실행 실패/}).waitFor();
+  assert.equal(await bubble.count(),0);
+  await page.getByRole('button',{name:'캐릭터 숨기기'}).click();
+  await page.getByRole('button',{name:'캐릭터 보이기'}).waitFor();
+  assert.equal(await bubble.count(),0);
+});
+
+test('가리고 고르기 알림과 미니바는 준비·재실패를 작성자 없이 한 번만 알린다',{skip:!process.env.DESKS_PLAYWRIGHT},async t=>{
+  const root=await mkdtemp(path.join(tmpdir(),'desks-blind-notice-'));
+  let browser,app,settingsDesk;
+  const finishClaude=Promise.withResolvers();
+  let claudeCalls=0;
+  t.after(async()=>{finishClaude.resolve();await browser?.close();await app?.close();await rm(root,{recursive:true,force:true,maxRetries:5});});
+  app=await startDesks({dbPath:path.join(root,'db'),port:0,usage:async()=>null,
+    probe:async()=>({codex:{available:true},claude:{available:true}}),
+    execute:async({run})=>{
+      if(run.deskId===settingsDesk){
+        return {status:'failed',text:run.provider==='codex'?'Not logged in. Please run /login':'model_not_found'};
+      }
+      if(run.provider==='codex')return {text:'이어서 하기\n하던 작업으로 돌아갈 수 있어요.'};
+      if(++claudeCalls<3)return {status:'failed',text:'Claude stderr · 429'};
+      await finishClaude.promise;
+      return {text:'다시 펼치기\n공책으로 돌아가는 느낌이에요.'};
+    }});
+  const {chromium}=createRequire(import.meta.url)(process.env.DESKS_PLAYWRIGHT);
+  browser=await chromium.launch({executablePath:process.env.DESKS_BROWSER});
+  const page=await browser.newPage({viewport:{width:1440,height:1000}});
+  page.setDefaultTimeout(8000);
+  await page.addInitScript(()=>{
+    window.desksTrayNotifications=true;
+    document.hasFocus=()=>true;
+    window.notices=[];
+    window.miniBars=[];
+    window.chrome.webview=Object.assign(new EventTarget(),{postMessage(m){
+      if(m.type==='runNotice')window.notices.push(m);
+      if(m.type==='miniBar')window.miniBars.push(m);
+    }});
+  });
+  async function post(action,data){
+    const res=await page.request.post(app.url+'/api/'+action,{data});
+    assert.ok(res.ok(),await res.text());
+    return (await res.json()).result;
+  }
+  const project=await post('createProject',{folder:root});
+  const other=await post('createTask',{projectId:project.id,name:'보고 있던 공책'});
+  const task=await post('createTask',{projectId:project.id,name:'고를 답'});
+  const seat=await post('move',{deskId:task.id,provider:'codex',expectedOwner:null,revision:0});
+  await page.goto(app.url+'/#'+other.id);
+  await page.getByRole('heading',{name:'보고 있던 공책'}).waitFor();
+  const {runId}=await post('startBlindChoice',{deskId:task.id,provider:'codex',prompt:'버튼 이름',
+    expectedOwner:'codex',revision:seat.revision,requestId:crypto.randomUUID()});
+  await page.waitForFunction(()=>window.notices.length===1);
+  assert.match(await page.locator('#notice').textContent(),/고를 답 · 가리고 고르기 · 답을 다시 받아야 해요/);
+  await post('retryBlindChoice',{runId});
+  await page.waitForFunction(()=>window.notices.length===2);
+  const {notices,attention}=await page.evaluate(id=>({notices:window.notices,
+    attention:window.miniBars.flatMap(snapshot=>snapshot.items.filter(row=>row.desk===id && row.attention.length))}),task.id);
+  assert.ok(notices.every(n=>n.run===runId && n.desk===task.id));
+  assert.doesNotMatch(JSON.stringify(notices),/codex|claude|stderr/i);
+  const failures=new Set(attention.flatMap(row=>row.attention));
+  assert.equal(failures.size,2);
+  assert.ok(attention.every(row=>row.provider==='' && row.providerId==='' && row.statusIcon==='compare-retry'));
+  for(const key of failures)assert.match(key,new RegExp(`^problem/${runId}/blind/\\d+$`));
+
+  await page.evaluate(()=>window.chrome.webview.dispatchEvent(new MessageEvent('message',{
+    data:{...window.notices.at(-1),type:'openNotice'}
+  })));
+  await page.waitForFunction(desk=>location.hash==='#'+desk,task.id);
+  // The notice opens the notebook at its record; there is no search or list to go back to.
+  assert.equal(await page.locator('[data-action="backToRecords"]').count(),0);
+  const retry=page.getByRole('button',{name:'실패한 답만 다시 받기'});
+  await retry.click();
+  finishClaude.resolve();
+  await page.getByText('두 장 다 썼어요. 어느 쪽이 더 마음에 드세요?',{exact:true}).waitFor();
+  const current=await page.evaluate(id=>({count:window.notices.length,snapshot:window.miniBars.findLast(snapshot=>
+    snapshot.items.some(row=>row.desk===id && row.statusIcon==='compare-question'))}),task.id);
+  assert.equal(current.count,2);
+  assert.equal(current.snapshot.readDesk,task.id);
+  const ready=current.snapshot.items.find(row=>row.desk===task.id);
+  assert.equal(ready.providerId,'');
+  assert.match(ready.attention[0],new RegExp(`^knock/${runId}/blind/\\d+$`));
+  await page.reload();
+  await page.getByText('두 장 다 썼어요. 어느 쪽이 더 마음에 드세요?',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.notices.length),0);
+
+  const next=await post('createTask',{projectId:project.id,name:'다른 비교 공책'});
+  const nextSeat=await post('move',{deskId:next.id,provider:'codex',expectedOwner:null,revision:0});
+  const {runId:nextRun}=await post('startBlindChoice',{deskId:next.id,provider:'codex',prompt:'새 버튼 이름',
+    expectedOwner:'codex',revision:nextSeat.revision,requestId:crypto.randomUUID()});
+  await page.waitForFunction(()=>window.notices.length===1);
+  const detached=await page.evaluate(()=>window.notices[0]);
+  assert.equal(detached.run,nextRun);
+  assert.match(detached.title,/다른 비교 공책 · 가리고 고르기 · A안과 B안 중 선택할 차례예요/);
+  assert.doesNotMatch(JSON.stringify(detached),/codex|claude|이어서 하기|다시 펼치기/i);
+
+  const settings=await post('createTask',{projectId:project.id,name:'설정 확인 공책'});
+  settingsDesk=settings.id;
+  const settingsSeat=await post('move',{deskId:settingsDesk,provider:'codex',expectedOwner:null,revision:0});
+  const {runId:settingsRun}=await post('startBlindChoice',{deskId:settingsDesk,provider:'codex',prompt:'버튼 이름',
+    expectedOwner:'codex',revision:settingsSeat.revision,requestId:crypto.randomUUID()});
+  await page.waitForFunction(id=>window.notices.some(n=>n.run===id),settingsRun);
+  const label='설정을 확인하고 비교를 새로 시작해 주세요.';
+  const guidance='AI 로그인이 풀렸고 선택한 모델을 쓸 수 없어요. ‘정지’를 눌러 비교를 끝내고, CLI에서 다시 로그인한 뒤 좌석 설정에서 모델을 바꿔 새로 시작해 주세요.';
+  const notice=await page.evaluate(id=>window.notices.find(n=>n.run===id),settingsRun);
+  assert.equal(notice.title,'설정 확인 공책 · 가리고 고르기 · '+label);
+  assert.equal(notice.body,guidance);
+  await page.locator('#notice').getByText(guidance,{exact:false}).waitFor();
+  await page.waitForFunction(({desk,label})=>window.miniBars.some(snapshot=>
+    snapshot.items.some(row=>row.desk===desk && row.label===label && row.statusIcon==='failed')),{desk:settingsDesk,label});
+  await page.evaluate(data=>window.chrome.webview.dispatchEvent(new MessageEvent('message',{
+    data:{...data,type:'openNotice'}
+  })),notice);
+  const settingsCard=page.locator('#blind-choice-'+settingsRun);
+  await settingsCard.getByText(guidance,{exact:true}).waitFor();
+  assert.doesNotMatch(await settingsCard.innerText(),/실패한 답만 다시 받기/);
+  assert.equal(await page.getByRole('button',{name:'정지',exact:true}).isVisible(),true);
 });
 
 test('작업 좌석 캐릭터의 숨김과 표시가 프로젝트 전환과 재시작 뒤에도 유지된다',{skip:!process.env.DESKS_PLAYWRIGHT},async t=>{
@@ -1192,6 +2225,19 @@ for(const version of ['v1','v4'])test(version+' 쉬는 좌석에서 휴식 동�
   await showing('idle-game');
 });
 
+test('저장소의 비교 화면을 서버 없이 열어도 좌석 보정과 첫 프레임을 읽는다',{skip:!process.env.DESKS_PLAYWRIGHT},async t=>{
+  const {chromium}=createRequire(import.meta.url)(process.env.DESKS_PLAYWRIGHT);
+  const browser=await chromium.launch({executablePath:process.env.DESKS_BROWSER});
+  t.after(()=>browser.close());
+  const page=await browser.newPage({reducedMotion:'reduce'});
+  const problems=[];
+  page.on('pageerror',error=>problems.push(error.message));
+  await page.goto(new URL('../public/redraw.html',import.meta.url).href);
+  await page.waitForFunction(()=>document.querySelector('#count').textContent==='1 / 16',undefined,{timeout:10000});
+  assert.deepEqual(problems,[]);
+  assert.equal(await page.evaluate(()=>globalThis.desksSeatCorrections.seatCorrectionSize),384);
+});
+
 test('전체 동작 비교에서 최초판과 새 세트를 동작별로 재생하고 프레임을 살핀다', {skip:!process.env.DESKS_PLAYWRIGHT}, async t=>{
   const root=await mkdtemp(path.join(tmpdir(),'desks-redraw-'));
   const app=await startDesks({dbPath:path.join(root,'review.sqlite'),port:0,probe:async()=>({})});
@@ -1202,13 +2248,13 @@ test('전체 동작 비교에서 최초판과 새 세트를 동작별로 재생�
   const page=await browser.newPage({reducedMotion:'reduce'});
   page.setDefaultTimeout(8000);
   await page.goto(app.url+'/redraw.html');
-  const loaded=()=>page.waitForFunction(()=>images!==null);
+  const loaded=()=>page.waitForFunction(()=>redrawPreview.images!==null);
   for(const actor of characters){
     await page.selectOption('#who',actor);
     for(const key of [...motions,'idle-look','idle-game','idle-doze']){
       await page.selectOption('#shot',key);await loaded();
-      assert.deepEqual(await page.evaluate(()=>images.map(image=>image.naturalWidth/image.naturalHeight)),[8,16]);
-      if(key==='idle-game' || key==='idle-doze')assert.deepEqual(await page.evaluate(()=>images.map(image=>new URL(image.src).search)),[key==='idle-game'?'?v=3':'?v=2','']);
+      assert.deepEqual(await page.evaluate(()=>redrawPreview.images.map(image=>image.naturalWidth/image.naturalHeight)),[8,16]);
+      if(key==='idle-game' || key==='idle-doze')assert.deepEqual(await page.evaluate(()=>redrawPreview.images.map(image=>new URL(image.src).search)),[key==='idle-game'?'?v=3':'?v=2','']);
       const canvas=page.locator('canvas').last();
       const first=await canvas.evaluate(c=>c.toDataURL());
       await page.locator('#frame').evaluate(input=>{input.value=9;input.dispatchEvent(new Event('input'));});
@@ -1217,7 +2263,7 @@ test('전체 동작 비교에서 최초판과 새 세트를 동작별로 재생�
     }
   }
   await page.click('#question');await loaded();
-  await page.waitForFunction(()=>time>0);
+  await page.waitForFunction(()=>redrawPreview.time>0);
   await page.click('#answer');await loaded();
   assert.equal(await page.inputValue('#shot'),'implement');
 });
@@ -1237,7 +2283,7 @@ test('전체 동작 비교에서 모든 동작을 같은 프레임에 맞춰 재
     localStorage.setItem('desks.seatAnimation','v1');
   },savedLayout);
   await page.goto(app.url+'/redraw.html');
-  await page.waitForFunction(()=>images!==null);
+  await page.waitForFunction(()=>redrawPreview.images!==null);
   const tiles=page.locator('#motionGrid figure');
   await page.selectOption('#view','all');
   await tiles.last().waitFor();
@@ -1247,14 +2293,27 @@ test('전체 동작 비교에서 모든 동작을 같은 프레임에 맞춰 재
   const first=await sample();
   await page.locator('#frame').press('ArrowRight');
   assert.equal(await page.locator('#count').textContent(),'2 / 16');
-  assert.equal(await page.evaluate(()=>playing),false);
+  assert.equal(await page.evaluate(()=>redrawPreview.playing),false);
   await page.locator('#frame').press('End');
-  const last=await sample();
-  assert.ok(last.every((image,index)=>image!==first[index]));
+  // A looping clip may end on its first pose. Compare every displayed tile
+  // with the requested frame of its own source strip.
+  assert.equal(await page.locator('#count').textContent(),'16 / 16');
+  assert.deepEqual(await page.evaluate(()=>{
+    const wrong=[];
+    for(const {ctx,image,id} of redrawPreview.tiles){
+      const canvas=document.createElement('canvas');
+      canvas.width=ctx.canvas.width;
+      canvas.height=ctx.canvas.height;
+      const size=image.naturalHeight;
+      canvas.getContext('2d').drawImage(image,15*size,0,size,size,0,0,canvas.width,canvas.height);
+      if(ctx.canvas.toDataURL()!==canvas.toDataURL())wrong.push(id);
+    }
+    return wrong;
+  }),[]);
   await page.click('#play');
-  await page.waitForFunction(()=>time>duration);
+  await page.waitForFunction(()=>redrawPreview.time>redrawPreview.duration);
   await page.click('#play');
-  assert.equal(await page.evaluate(()=>playing),false);
+  assert.equal(await page.evaluate(()=>redrawPreview.playing),false);
 
   await page.selectOption('#who','claude');
   await page.selectOption('#version','seated');
@@ -1267,7 +2326,7 @@ test('전체 동작 비교에서 모든 동작을 같은 프레임에 맞춰 재
   await page.setViewportSize({width:390,height:800});
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await page.selectOption('#view','single');
-  await page.waitForFunction(()=>images!==null);
+  await page.waitForFunction(()=>redrawPreview.images!==null);
   assert.equal(await page.inputValue('#shot'),'implement');
   assert.equal(await page.locator('#count').textContent(),'1 / 16');
   assert.deepEqual(await page.evaluate(()=>[localStorage.getItem('desks.seatLayout.v1'),localStorage.getItem('desks.seatAnimation')]),[savedLayout,'v1']);
@@ -1345,7 +2404,7 @@ test('동작 위치 보정은 미리보기에서 확인한 뒤 저장한 동작 
 
 test('동작 비교에서 두 캐릭터가 손을 들고 이른 답변에도 타이핑으로 돌아간다', {skip:!process.env.DESKS_PLAYWRIGHT}, async t => {
   const root = await mkdtemp(path.join(tmpdir(),'desks-motion-'));
-  const app = await startDesks({dbPath:path.join(root,'motion.sqlite'),port:0});
+  const app = await startDesks({dbPath:path.join(root,'motion.sqlite'),port:0,probe:async()=>({})});
   t.after(async () => { await app.close(); await rm(root,{recursive:true,force:true}); });
   const {chromium} = createRequire(import.meta.url)(process.env.DESKS_PLAYWRIGHT);
   const browser = await chromium.launch({executablePath:process.env.DESKS_BROWSER});
@@ -1395,7 +2454,7 @@ test('동작 비교에서 두 캐릭터가 손을 들고 이른 답변에도 타
 
 test('편집자 비교판은 원래 속도와 24fps, 투명 PNG 복귀를 함께 재생한다', {skip:!process.env.DESKS_PLAYWRIGHT}, async t=>{
   const root = await mkdtemp(path.join(tmpdir(),'desks-editor24-'));
-  const app = await startDesks({dbPath:path.join(root,'trial.sqlite'),port:0});
+  const app = await startDesks({dbPath:path.join(root,'trial.sqlite'),port:0,probe:async()=>({})});
   t.after(async()=>{await app.close(); await rm(root,{recursive:true,force:true});});
   const {chromium} = createRequire(import.meta.url)(process.env.DESKS_PLAYWRIGHT);
   const browser = await chromium.launch({executablePath:process.env.DESKS_BROWSER});
@@ -1408,8 +2467,8 @@ test('편집자 비교판은 원래 속도와 24fps, 투명 PNG 복귀를 함께
   await page.evaluate(()=>{
     window.draws=[new Set(),new Set()];
     function sample(){
-      players.forEach((p,i)=>draws[i].add(p.shown));
-      if(clock<1000) requestAnimationFrame(sample);
+      editorPreview.shown.forEach((shown,i)=>draws[i].add(shown));
+      if(editorPreview.clock<1000) requestAnimationFrame(sample);
     }
     requestAnimationFrame(sample);
   });
@@ -1418,7 +2477,7 @@ test('편집자 비교판은 원래 속도와 24fps, 투명 PNG 복귀를 함께
   assert.ok(baseline>=12 && baseline<=14);
   assert.ok(candidate>=24 && candidate<=25);
   const press=id=>page.locator('#'+id).evaluate(b=>b.click());
-  const shown=()=>page.evaluate(()=>players.map(p=>p.shown));
+  const shown=()=>page.evaluate(()=>editorPreview.shown);
   await press('ask'); await page.clock.runFor(400);
   await press('answer'); await page.clock.runFor(660);
   assert.match((await shown())[1],/^type-/);
@@ -1426,7 +2485,7 @@ test('편집자 비교판은 원래 속도와 24fps, 투명 PNG 복귀를 함께
   assert.deepEqual(await shown(),['up-15','up-24']);
   await press('answer'); await page.clock.runFor(550);
   assert.match((await shown())[1],/^down-/);
-  assert.equal(await page.evaluate(()=>players[1].sheets.down.src.endsWith('.png')),true);
+  assert.equal(await page.evaluate(()=>editorPreview.returnSprites[1].endsWith('.png')),true);
   await press('pause');
   const paused=await shown();
   await page.locator('#surface').selectOption('dark');
@@ -1442,7 +2501,7 @@ test('편집자 비교판은 원래 속도와 24fps, 투명 PNG 복귀를 함께
 
 test('새 두 동작 시제품에서 대기, 중간 답변, 작업 복귀를 양쪽에 함께 표시한다', {skip:!process.env.DESKS_PLAYWRIGHT}, async t => {
   const root = await mkdtemp(path.join(tmpdir(),'desks-paired-'));
-  const app = await startDesks({dbPath:path.join(root,'study.sqlite'),port:0});
+  const app = await startDesks({dbPath:path.join(root,'study.sqlite'),port:0,probe:async()=>({})});
   t.after(async () => { await app.close(); await rm(root,{recursive:true,force:true}); });
   const {chromium} = createRequire(import.meta.url)(process.env.DESKS_PLAYWRIGHT);
   const browser = await chromium.launch({executablePath:process.env.DESKS_BROWSER});
@@ -1465,7 +2524,7 @@ test('새 두 동작 시제품에서 대기, 중간 답변, 작업 복귀를 양
   await press('answer');
   assert.deepEqual(await poses(),lifting);
   await page.clock.runFor(1500);
-  assert.equal(await page.evaluate(()=>clip),'typing');
+  assert.equal(await page.evaluate(()=>pairedPreview.clip),'typing');
   await press('ask');
   await page.clock.runFor(2100);
   const held = await poses();
@@ -1474,9 +2533,9 @@ test('새 두 동작 시제품에서 대기, 중간 답변, 작업 복귀를 양
   assert.deepEqual(await poses(),held);
   await press('answer');
   await page.clock.runFor(500);
-  assert.ok(await page.evaluate(()=>clip==='gesture' && frame>16));
+  assert.ok(await page.evaluate(()=>pairedPreview.clip==='gesture' && pairedPreview.frame>16));
   await page.clock.runFor(1200);
-  assert.equal(await page.evaluate(()=>clip),'typing');
+  assert.equal(await page.evaluate(()=>pairedPreview.clip),'typing');
   await page.emulateMedia({reducedMotion:'reduce'});
   await press('ask');
   await page.clock.runFor(50);
@@ -1487,7 +2546,7 @@ test('새 두 동작 시제품에서 대기, 중간 답변, 작업 복귀를 양
   const selectVersion = async value => {
     await page.locator('#version').selectOption(value);
     await page.getByText('그림을 여는 중…',{exact:true}).waitFor({state:'hidden',timeout:15000});
-    assert.equal(await page.evaluate(()=>showing),value);
+    assert.equal(await page.evaluate(()=>pairedPreview.showing),value);
   };
   const corners = () => page.locator('canvas').evaluateAll(cs => cs.map(c=>{
     const sample = document.createElement('canvas').getContext('2d');
@@ -1497,7 +2556,7 @@ test('새 두 동작 시제품에서 대기, 중간 답변, 작업 복귀를 양
   await press('ask');
   await page.clock.runFor(50);
   await selectVersion('original');
-  assert.equal(await page.evaluate(()=>frame),15);
+  assert.equal(await page.evaluate(()=>pairedPreview.frame),15);
   assert.deepEqual(await corners(),[0,0]);
   await page.locator('#backdrop').evaluate(input=>input.click());
   // The original editor hand-up GIF already has a transparent background.
@@ -1565,6 +2624,7 @@ test('실제 브라우저에서 생성, 질문 답변, 양방향 공책 이동, 
   browser = await chromium.launch({headless:true,executablePath:process.env.DESKS_BROWSER});
   const page = await browser.newPage({viewport:{width:1400,height:930}});
   await page.addInitScript(()=>{
+    localStorage.setItem('desks.bubbles','off');
     window.desksTrayNotifications=true;
     window.trayNotices=[];
     window.chrome.webview={addEventListener(){},postMessage(msg){window.trayNotices.push(msg);}};
@@ -1598,10 +2658,21 @@ test('실제 브라우저에서 생성, 질문 답변, 양방향 공책 이동, 
   const codexArt=page.locator('.studio .worker.codex');
   const claudeArt=page.locator('.studio .worker.claude');
   await codexArt.waitFor();
-  const origCodex=await codexArt.boundingBox(),origClaude=await claudeArt.boundingBox();
-  // The stage grows its top padding to keep a raised sprite inside, so compare positions inside the padded stage.
-  const stageTop=()=>page.locator('.studio .seat-stage').evaluate(el=>el.getBoundingClientRect().top+parseFloat(getComputedStyle(el).paddingTop));
-  const origTop=await stageTop();
+  // A refresh can replace the two wrappers between Playwright calls.
+  // Measure the artwork and both labels relative to the same padded stage
+  // in one frame. Dialog focus restoration can scroll the whole notebook.
+  const seatGeometry=()=>page.evaluate(()=>{
+    const stage=document.querySelector('.studio .seat-stage');
+    const {left,top}=stage.getBoundingClientRect();
+    const baseline=top+parseFloat(getComputedStyle(stage).paddingTop);
+    const box=provider=>{
+      const {x,y,width,height}=stage.querySelector('.worker.'+provider).getBoundingClientRect();
+      return {x:x-left,y:y-baseline,width,height};
+    };
+    const names=[...stage.querySelectorAll('.seat-info b')].map(el=>el.getBoundingClientRect().top-baseline);
+    return [box('codex'),box('claude'),names];
+  });
+  const [origCodex,origClaude]=await seatGeometry();
   await layoutButton.click();
   const choices=page.locator('input[name="animation"]');
   assert.deepEqual(await choices.evaluateAll(inputs=>inputs.map(input=>input.value)),['v1','v4']);
@@ -1620,14 +2691,12 @@ test('실제 브라우저에서 생성, 질문 답변, 양방향 공책 이동, 
   await page.getByRole('button',{name:'배치 저장'}).click();
   await page.waitForFunction(() => !document.querySelector('#confirm').disabled);
   assert.ok(await firstActor.evaluate(a=>a.isConnected),'배치 저장 후 같은 좌석의 동작을 이어간다');
-  const moved=await codexArt.boundingBox(),other=await claudeArt.boundingBox();
-  const top=await stageTop();
-  assert.ok(moved.x>origCodex.x && moved.y-top>origCodex.y-origTop && other.y-top<origClaude.y-origTop);
+  const [moved,other,nameTops]=await seatGeometry();
+  assert.ok(moved.x>origCodex.x && moved.y>origCodex.y && other.y<origClaude.y);
   assert.equal(moved.width,origCodex.width);
   assert.equal(moved.height,origCodex.height);
   assert.equal(other.width,origClaude.width);
   // Only the desk art moves; both name rows stay on the same baseline.
-  const nameTops=await page.locator('.studio .seat-info b').evaluateAll(nodes=>nodes.map(el=>el.getBoundingClientRect().top));
   assert.equal(nameTops.length,2);
   assert.ok(Math.abs(nameTops[0]-nameTops[1])<1);
   // Load a layout saved before per-character sizes were added.
@@ -1638,8 +2707,7 @@ test('실제 브라우저에서 생성, 질문 답변, 양방향 공책 이동, 
   });
   await page.reload();
   await codexArt.waitFor();
-  assert.deepEqual(await codexArt.boundingBox(),moved);
-  assert.deepEqual(await claudeArt.boundingBox(),other);
+  assert.deepEqual((await seatGeometry()).slice(0,2),[moved,other]);
   await layoutButton.click();
   const codexSize=page.getByRole('slider',{name:'Codex'});
   const claudeSize=page.getByRole('slider',{name:'Claude'});
@@ -1654,11 +2722,10 @@ test('실제 브라우저에서 생성, 질문 답변, 양방향 공책 이동, 
   assert.ok(Math.abs((await previewArt.boundingBox()).width-previewWidth*1.1)<1);
   await page.getByRole('button',{name:'배치 저장'}).click();
   await page.waitForFunction(()=>!document.querySelector('#confirm').disabled);
-  const sizedCodex=await codexArt.boundingBox(),sizedClaude=await claudeArt.boundingBox();
+  const [sizedCodex,sizedClaude,sizedNames]=await seatGeometry();
   assert.ok(Math.abs(sizedCodex.width-moved.width*1.1)<1);
   assert.ok(Math.abs(sizedClaude.width-other.width*.9)<1);
-  const sizedTop=await stageTop();
-  assert.deepEqual((await page.locator('.studio .seat-info b').evaluateAll(nodes=>nodes.map(el=>el.getBoundingClientRect().top))).map(y=>y-sizedTop),nameTops.map(y=>y-top));
+  assert.deepEqual(sizedNames,nameTops);
   await layoutButton.click();
   await page.getByRole('button',{name:'기본 배치로'}).click();
   assert.equal(await codexSize.inputValue(),'100');
@@ -1666,14 +2733,12 @@ test('실제 브라우저에서 생성, 질문 답변, 양방향 공책 이동, 
   await page.keyboard.press('Escape');
   await page.reload();
   await codexArt.waitFor();
-  assert.deepEqual(await codexArt.boundingBox(),sizedCodex);
-  assert.deepEqual(await claudeArt.boundingBox(),sizedClaude);
+  assert.deepEqual((await seatGeometry()).slice(0,2),[sizedCodex,sizedClaude]);
   await layoutButton.click();
   await page.getByRole('button',{name:'기본 배치로'}).click();
   await page.getByRole('button',{name:'배치 저장'}).click();
   await page.waitForFunction(() => !document.querySelector('#confirm').disabled);
-  assert.deepEqual(await codexArt.boundingBox(),origCodex);
-  assert.deepEqual(await claudeArt.boundingBox(),origClaude);
+  assert.deepEqual((await seatGeometry()).slice(0,2),[origCodex,origClaude]);
   const pickVersion=async (id)=>{
     await layoutButton.click();
     await page.locator('label').filter({has:page.locator('input[name="animation"][value="'+id+'"]')}).click();
@@ -1852,7 +2917,7 @@ test('실제 브라우저에서 생성, 질문 답변, 양방향 공책 이동, 
   await page.locator('[data-action=closeOutput]').click();
   for(const width of [1179,430]){
     await page.setViewportSize({width,height:780});
-    const rail=await page.locator('.seat-section').boundingBox();
+    const rail=await page.locator('.seat-section .studio').boundingBox();
     const book=await page.locator('.book-section').boundingBox();
     assert.ok(book.y>=rail.y+rail.height-1);
     assert.ok(await page.locator('.workbench').evaluate(el=>el.scrollHeight>el.clientHeight));
@@ -2133,7 +3198,7 @@ test('구현 합의의 여러 답변을 보내면 원래 계획 단계가 재개
     {question:'언제 표시할까요?',options:['시작할 때','끝날 때']}
   ];
   const providers={codex:{available:true},claude:{available:true}},dbPath=path.join(root,'db');
-  const {Store}=await import('../store.mjs');
+  const {Store}=await import('./fixtures/store.mjs');
   const store=new Store(dbPath,'ko-KR');
   const project=store.createProject({folder}),task=store.createTask({projectId:project.id,name:'구현 합의 질문'});
   const book=store.move({deskId:task.id,provider:'codex',revision:0,expectedOwner:null});
@@ -2144,7 +3209,10 @@ test('구현 합의의 여러 답변을 보내면 원래 계획 단계가 재개
   const calls=[];
   const app=await startDesks({dbPath,port:0,usage:async()=>null,probe:async()=>providers,execute:async({run})=>{
       calls.push({id:run.id,stage:run.build.stage,prompt:run.buildPrompt});
-      const question=calls.length===1?{text:'계획 기준을 정해 주세요.',options:[],questions}:{text:'다음 계획 질문',options:[]};
+      // The planner gets one chance per attempt to resolve the question itself.
+      // Keep asking the same question until the user's answer is recorded.
+      const context=JSON.parse(run.buildPrompt.split('\n').at(-1));
+      const question=context.clarifications?.length?{text:'다음 계획 질문',options:[]}:{text:'계획 기준을 정해 주세요.',options:[],questions};
       return {text:question.text,question};
     }});
   let browser;
@@ -2174,9 +3242,46 @@ test('구현 합의의 여러 답변을 보내면 원래 계획 단계가 재개
   assert.equal(body.text,'1. 어느 문서를 고칠까요?\n도움말\n\n2. 언제 표시할까요?\n끝날 때');
   await page.getByText('다음 계획 질문',{exact:true}).first().waitFor();
   await page.locator('#chips .chip').filter({hasText:'follow-up.txt'}).waitFor();
-  assert.deepEqual(calls.map(c=>[c.id,c.stage]),[[run.id,'checkPlan'],[run.id,'checkPlan']]);
-  const context=JSON.parse(calls[1].prompt.split('\n').at(-1));
+  assert.deepEqual(calls.map(c=>[c.id,c.stage]),Array.from({length:4},()=>[run.id,'checkPlan']));
+  const contexts=calls.map(c=>JSON.parse(c.prompt.split('\n').at(-1)));
+  assert.deepEqual(contexts[1].declinedQuestion.questions,questions);
+  assert.equal(contexts[3].declinedQuestion.text,'다음 계획 질문');
+  const context=contexts[2];
   assert.ok(context.clarifications.some(text=>text.includes(body.text)));
+});
+
+test('구현 결과 옆에서 그 변경본만 상대 AI에게 독립 리뷰로 맡긴다',{skip:!process.env.DESKS_PLAYWRIGHT},async t=>{
+  const root=await mkdtemp(path.join(tmpdir(),'desks-review-change-'));
+  const calls=[];
+  const app=await startDesks({dbPath:path.join(root,'db'),port:0,usage:async()=>null,
+    probe:async()=>({codex:{available:true},claude:{available:true}}),
+    execute:async({run})=>{
+      calls.push(run);
+      return run.purpose==='implement'?{text:'수정 완료',artifacts:{note:'변경 기록',files:[{path:'a.js',before:'old\n',after:'new\n'}]}}:{text:'리뷰 완료'};
+    }});
+  let browser;
+  t.after(async()=>{await browser?.close();await app.close();await rm(root,{recursive:true,force:true,maxRetries:5});});
+  const {chromium}=createRequire(import.meta.url)(process.env.DESKS_PLAYWRIGHT);
+  browser=await chromium.launch({executablePath:process.env.DESKS_BROWSER});
+  const page=await browser.newPage();page.setDefaultTimeout(8000);
+  async function post(action,data){
+    const res=await page.request.post(app.url+'/api/'+action,{data});
+    assert.ok(res.ok(),await res.text());return (await res.json()).result;
+  }
+  const project=await post('createProject',{folder:root});
+  const task=await post('createTask',{projectId:project.id,name:'변경본 리뷰'});
+  await post('move',{deskId:task.id,provider:'codex',expectedOwner:null,revision:0});
+  await post('submit',{deskId:task.id,provider:'codex',purpose:'implement',prompt:'수정해 주세요',requestId:crypto.randomUUID()});
+  await page.goto(app.url+'/#'+task.id);
+  const sent=[];
+  page.on('request',r=>{if(r.url().endsWith('/api/submit'))sent.push(r.postDataJSON());});
+  await page.getByRole('button',{name:'Claude에게 이 변경본 리뷰 맡기기'}).click();
+  await page.getByText('리뷰 완료',{exact:true}).waitFor();
+  assert.equal(sent.length,1);
+  assert.deepEqual([sent[0].provider,sent[0].purpose,sent[0].independentReview],['claude','review',true]);
+  assert.ok(calls[1].independentReview&&calls[1].refId===sent[0].refId);
+  // The newest result is the review, so the button no longer offers the earlier change.
+  assert.equal(await page.getByRole('button',{name:/이 변경본 리뷰 맡기기/}).count(),0);
 });
 
 test('독립 리뷰를 담당자에게 지정하거나 공책 결과와 함께 상대 좌석에 건넨다',{skip:!process.env.DESKS_PLAYWRIGHT},async t=>{
@@ -2217,8 +3322,8 @@ test('독립 리뷰를 담당자에게 지정하거나 공책 결과와 함께 �
     });
     for(const [i,box] of boxes.entries()){
       assert.ok(Math.abs(box.width-seatWidth)<1);
-      assert.equal(box.height,30);
-      if(i) assert.equal(box.y-boxes[i-1].y-boxes[i-1].height,4);
+      assert.equal(box.height,34);
+      if(i) assert.equal(box.y-boxes[i-1].y-boxes[i-1].height,5);
       assert.ok(await buttons[i].evaluate(el=>getComputedStyle(el).fontSize==='14px' && el.scrollWidth<=el.clientWidth));
     }
   }
@@ -2226,6 +3331,7 @@ test('독립 리뷰를 담당자에게 지정하거나 공책 결과와 함께 �
   await page.getByText('검토 자료 2',{exact:true}).waitFor();
   assert.ok(sent[0].independentReview && sent[0].refId);
   assert.equal(sent[0].purpose,'review');assert.equal(sent[0].provider,'claude');
+  assert.equal(sent[0].prompt,'원래 지시와 참고 자료를 기준으로, 이전 리뷰 의견 없이 대상 결과를 새로 검토해 주세요.');
   const message=page.getByLabel('지시 내용');
   await message.fill('docs/guide.md를 검토해 주세요.');
   await page.locator('#collaborationMode').click();
@@ -2517,14 +3623,16 @@ test('사무실에서 같은 공책을 다시 열면 프로젝트 목록은 최�
   assert.equal(await page.locator('#taskOrderRefresh').isHidden(),true);
 });
 
-test('공책 진행 설명의 순서, 읽던 위치, 완료 교체와 중단 기록', {skip:!process.env.DESKS_PLAYWRIGHT}, async t=>{
+test('공책 진행 설명의 순서, 읽던 위치, 완료 교체와 중단 기록', {timeout:60000,skip:!process.env.DESKS_PLAYWRIGHT}, async t=>{
   const root=await mkdtemp(path.join(tmpdir(),'desks-progress-'));
-  let browser,worker;
+  let browser,worker,started;
   const app=await startDesks({dbPath:path.join(root,'db'),port:0,probe:async()=>({codex:{available:true}}),usage:async()=>null,
-    execute:async({onActivity,onProgress,onControl})=>{
+    execute:async({onActivity,onProgress,onControl,signal})=>{
       const gate=Promise.withResolvers();
       onControl(()=>{});
       worker={onActivity,onProgress,finish:gate.resolve};
+      signal.addEventListener('abort',()=>gate.resolve({text:'종료'}),{once:true});
+      started.resolve();
       return gate.promise;
     }});
   t.after(async()=>{worker?.finish({text:'종료'});await browser?.close();await app.close();await rm(root,{recursive:true,force:true});});
@@ -2534,7 +3642,14 @@ test('공책 진행 설명의 순서, 읽던 위치, 완료 교체와 중단 기
   }
   const project=await post('createProject',{folder:root});
   const task=await post('createTask',{projectId:project.id,name:'공책'});
-  const submit=()=>post('submit',{deskId:task.id,provider:'codex',purpose:'chat',prompt:'작업 요청',requestId:crypto.randomUUID()});
+  // Scheduling a worker on the server is asynchronous. Wait until the specific
+  // turn has a live provider callback before driving its output or completion.
+  async function submit(){
+    started=Promise.withResolvers();
+    const run=await post('submit',{deskId:task.id,provider:'codex',purpose:'chat',prompt:'작업 요청',requestId:crypto.randomUUID()});
+    await started.promise;
+    return run;
+  }
   const prior=await submit();
   worker.finish({text:'과거 내용\n\n'.repeat(80)});
   const {chromium}=createRequire(import.meta.url)(process.env.DESKS_PLAYWRIGHT);
@@ -2607,11 +3722,13 @@ test('실행 중 초안·출력·중단·교체와 여러 창 알림', {skip:!pr
   const { chromium }=createRequire(import.meta.url)(process.env.DESKS_PLAYWRIGHT);
   const root=await mkdtemp(path.join(tmpdir(),'desks-ui-'));
   let app,browser;const active=new Map(),steered=[];
+  const secondStarted=Promise.withResolvers();
   t.after(async()=>{await browser?.close();await app?.close();await rm(root,{recursive:true,force:true});});
   app=await startDesks({dbPath:path.join(root,'db'),port:0,classify:async ()=>'chat',probe:async()=>({codex:{available:true,models:['gpt-6.2-sol','gpt-6.2-astra','gpt-6.1-sol'],fastModels:['gpt-6.2-sol']},claude:{available:true}}),
     usage:async id=>({percent:id==='codex'?63:71}),
-    execute:async({run,signal,onControl,onActivity})=>{
-      const gate=Promise.withResolvers();active.set(run.deskId,{gate,onActivity});
+    execute:async({run,signal,onControl,onActivity,onOutput})=>{
+      const gate=Promise.withResolvers();active.set(run.deskId,{gate,onActivity,onOutput});
+      if(run.deskId===tasks[1]?.id)secondStarted.resolve(gate);
       signal.addEventListener('abort',()=>gate.reject(new Error('중단')),{once:true});
       onControl(async text=>{steered.push(text);onActivity('추가 지시 확인');});
       onActivity('파일 읽는 중');return gate.promise;
@@ -2698,7 +3815,7 @@ test('실행 중 초안·출력·중단·교체와 여러 창 알림', {skip:!pr
   assert.equal(await seatDefaults.getByLabel('추론 강도').inputValue(),'low');
   await page.keyboard.press('Escape');
   assert.ok(!(await page.locator('.turn header').first().textContent()).includes('small-test'));
-  await page.locator('[data-action=output]').first().click();
+  await page.locator('[data-action=activity]').first().click();
   await page.locator('#activityPane pre').filter({hasText:'파일 읽는 중'}).waitFor();
   await message.fill('수정할 기준');
   await message.evaluate(el=>el.setSelectionRange(0,2));
@@ -2713,11 +3830,12 @@ test('실행 중 초안·출력·중단·교체와 여러 창 알림', {skip:!pr
   assert.deepEqual(steered,['수정할 기준']);
   await page.getByRole('button',{name:'예약 지우기'}).click();
   await page.getByText('나 · 추가 지시 · 취소됨').waitFor();
+  await page.locator('[data-action=output]').first().click();
   const stream=active.get(tasks[0].id);
-  for(let i=0;i<140;i++)stream.onActivity('stream-'+i+' '+'.'.repeat(1000));
+  for(let i=0;i<140;i++)stream.onOutput('stdout','stream-'+i+' '+'.'.repeat(1000));
   await page.locator('#activityPane pre').filter({hasText:'stream-139 '}).waitFor();
   await page.locator('#activityPane pre').evaluate(el=>{el.scrollTop=0;});
-  await ctx.setOffline(true);stream.onActivity('reconnection-marker');
+  await ctx.setOffline(true);stream.onOutput('stderr','reconnection-marker');
   await ctx.setOffline(false);
   await page.locator('#activityPane pre').filter({hasText:'reconnection-marker'}).waitFor();
   const output=await page.locator('#activityPane pre').evaluate(el=>({text:el.textContent,scroll:el.scrollTop}));
@@ -2749,7 +3867,7 @@ test('실행 중 초안·출력·중단·교체와 여러 창 알림', {skip:!pr
   await other.locator('.turn').first().waitFor();
   await Promise.all([page,other].map(pg=>pg.evaluate(()=>window.simulateBackground=true)));
   await post('submit',{deskId:tasks[1].id,provider:'codex',purpose:'design',prompt:'결제 기준',requestId:crypto.randomUUID()});
-  active.get(tasks[1].id).gate.resolve({text:'결정 필요',question:{text:'어느 기준을 쓸까요?',options:['A','B']}});
+  (await secondStarted.promise).resolve({text:'결정 필요',question:{text:'어느 기준을 쓸까요?',options:['A','B']}});
   const question=office.locator('.office-desk.attention .desk-work').filter({hasText:'어느 기준을 쓸까요?'});
   await question.waitFor();
   if (process.env.DESKS_OFFICE_SCREENSHOT) await office.screenshot({path:process.env.DESKS_OFFICE_SCREENSHOT});
@@ -2914,7 +4032,7 @@ test('스킬 목록은 AI별 기록을 보여주고 실행 중 갱신되며 닫�
 test('긴 공책은 활동 갱신 때 기존 답변 본문을 다시 만들지 않고 새 결과만 그린다', {skip:!process.env.DESKS_PLAYWRIGHT}, async t=>{
   const root=await mkdtemp(path.join(tmpdir(),'desks-bodies-'));
   const dbPath=path.join(root,'db');
-  const {Store}=await import('../store.mjs');
+  const {Store}=await import('./fixtures/store.mjs');
   const store=new Store(dbPath);
   const project=store.createProject({folder:root,name:'긴 공책'});
   const task=store.createTask({projectId:project.id,name:'답변 401개'});
@@ -3024,4 +4142,303 @@ test('설계 단계의 두 좌석에서 독립 질문을 수정하고 선택한 
   await dialog.locator('.decision-list').getByText('모든 공책').waitFor();
   assert.ok(await dialog.getByText('저장할 때',{exact:false}).isVisible());
   assert.equal(await dialog.locator('[data-stage-questions]').count(),0);
+});
+
+test('작업 방식 화면은 진행 건수·근거 링크·판 출처·덮어쓰기 확인·편집 잠금을 보여 주고 작성창 체크로 판을 적용한다',{skip:!process.env.DESKS_PLAYWRIGHT},async t=>{
+  const root=await realpath(await mkdtemp(path.join(tmpdir(),'desks-work-pattern-')));
+  const folder=path.join(root,'project');
+  const analyses=[],hold=Promise.withResolvers();
+  let mode='register',decisionId=null,app,browser;
+  t.after(async()=>{hold.resolve();await browser?.close();await app?.close();await rm(root,{recursive:true,force:true,maxRetries:5});});
+  await mkdir(folder);
+  app=await startDesks({dbPath:path.join(root,'db'),port:0,usage:async()=>null,
+    probe:async()=>({codex:{available:true},claude:{available:true}}),
+    classify:async({workPatternCandidates=[]})=>({purpose:'chat',title:'작업',workPatternIds:workPatternCandidates.map(item=>item.id)}),
+    execute:async({run,onPromptAccepted})=>{
+      const materials=run.workPatternMaterials;
+      if(!materials){onPromptAccepted?.();return {status:'completed',text:'확인했어요.'};}
+      const files={};
+      for(const name of await readdir(materials.dir))files[name]=await readFile(path.join(materials.dir,name),'utf8');
+      analyses.push(files);
+      if(mode==='hold')await hold.promise;
+      const books=Object.entries(files).filter(([name])=>/^notebook-/.test(name)).map(([,body])=>JSON.parse(body));
+      const evidence=books.map(book=>book.items.find(item=>item.text.includes('테스트 먼저'))).filter(Boolean)
+        .map(item=>({entryId:item.id,quote:item.text.trim()}));
+      const text=mode==='replace'?'변경 전에 영향 범위를 먼저 확인한다':'구현 전에 테스트를 먼저 쓴다';
+      const items=[{text,evidence,overlapDecisionId:null}];
+      // 첫 분석에서는 후보 하나가 프로젝트 결정과 겹친다.
+      if(mode==='register')items.push({text:'PR 전에 문서를 갱신한다',evidence,overlapDecisionId:decisionId});
+      return {status:'completed',text:JSON.stringify({items})};
+    }});
+  const {chromium}=createRequire(import.meta.url)(process.env.DESKS_PLAYWRIGHT);
+  browser=await chromium.launch({executablePath:process.env.DESKS_BROWSER});
+  const page=await browser.newPage();page.setDefaultTimeout(15000);
+  const post=async(action,data)=>{
+    const response=await page.request.post(app.url+'/api/'+action,{data});
+    assert.ok(response.ok(),await response.text());
+    return (await response.json()).result;
+  };
+  const get=async url=>(await page.request.get(app.url+url)).json();
+  const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  async function until(read,label){
+    for(let i=0;i<300;i++){const value=await read();if(value)return value;await sleep(50);}
+    throw new Error('시간 안에 끝나지 않았어요: '+label);
+  }
+  const settled=(deskId,count)=>until(async()=>{
+    const {runs}=await get('/api/state?deskId='+encodeURIComponent(deskId));
+    const mine=runs.filter(run=>run.deskId===deskId);
+    const failed=mine.find(run=>run.status==='failed'||run.status==='uncertain');
+    if(failed)throw new Error('실행 실패 '+failed.id+' · '+failed.status);
+    return mine.length===count && mine.every(run=>run.status==='completed') && mine;
+  },deskId+' 실행 '+count).catch(async error=>{
+    const state=await get('/api/state?deskId='+encodeURIComponent(deskId));
+    const statuses=state.runs.filter(run=>run.deskId===deskId).map(run=>run.status);
+    error.message+=' · '+JSON.stringify(statuses);
+    throw error;
+  });
+  const project=await post('createProject',{folder,name:'작업 방식 프로젝트'});
+  const view=()=>get('/api/work-pattern?projectId='+encodeURIComponent(project.id));
+  async function notebook(name,prompt){
+    const task=await post('createTask',{projectId:project.id,name});
+    if(prompt){
+      await post('submit',{deskId:task.id,provider:'codex',purpose:'chat',prompt,requestId:crypto.randomUUID()});
+      await settled(task.id,1);
+    }
+    await post('complete',{deskId:task.id});
+    return task;
+  }
+  async function openTab(){
+    await page.goto(app.url+'/#'+project.id);
+    await page.locator('.tabs').getByRole('button',{name:'내 작업 방식',exact:true}).click();
+    await page.locator('#workPatternProgress').waitFor();
+  }
+  const progressIs=text=>page.waitForFunction(expected=>document.querySelector('#workPatternProgress')?.textContent.trim()===expected,text);
+  const board=page.locator('.work-pattern-board');
+  const outcome=kind=>page.locator('.work-pattern-outcome[data-outcome="'+kind+'"]');
+
+  // 29건에서는 요청할 수 없고, 30건째부터 담당 AI를 골라 요청한다.
+  for(let n=1;n<=3;n++)await notebook('반복 공책 '+n,'구현 전에 테스트 먼저 작성해 주세요. ('+n+')');
+  for(let n=1;n<=26;n++)await notebook('완료 공책 '+n);
+  await openTab();
+  await progressIs('완료 작업 29/30건');
+  const request=page.locator('[data-action="requestWorkPattern"]');
+  assert.ok(await request.isDisabled());
+  assert.equal(analyses.length,0);
+  await notebook('서른 번째 공책');
+  await progressIs('완료 작업 30/30건');
+  await until(()=>request.isEnabled(),'요청 버튼');
+  await post('decide',{projectId:project.id,text:'PR 전에 문서를 갱신한다'});
+  const decision=(await get('/api/state')).decisions.find(d=>d.projectId===project.id && d.text==='PR 전에 문서를 갱신한다');
+  decisionId=decision.id;
+  await page.locator('#workPatternProvider').selectOption('claude');
+  await request.click();
+  await outcome('registered').waitFor();
+  // 후보 2건 중 1건만 등록되고, 결정과 겹쳐 빠진 항목은 결정 판 번호와 함께 보인다.
+  assert.match(await outcome('registered').innerText(),/판 1에 1건을 등록했어요/);
+  const leftOut=outcome('registered').locator('[data-left-out="overlap"]');
+  assert.equal(await leftOut.count(),1);
+  assert.equal((await leftOut.innerText()).trim(),'프로젝트 결정 판 '+decision.version+'과 겹쳐 제외 · PR 전에 문서를 갱신한다');
+  assert.equal(await page.locator('.work-pattern-item').count(),1);
+  assert.equal(analyses.length,1);
+
+  // 근거 링크는 원문 공책을 열고, 돌아오면 같은 화면이다.
+  const first=(await view()).pattern;
+  assert.equal(first.version,1);
+  assert.equal(first.source,'initial');
+  assert.equal(first.items[0].evidence.length,3);
+  assert.equal(await board.locator('h2').innerText(),'판 1');
+  assert.equal(await page.locator('.work-pattern-source').innerText(),'최초 등록');
+  assert.equal(await page.locator('.work-pattern-evidence li').count(),3);
+  const source=first.items[0].evidence[0];
+  await page.locator('.work-pattern-evidence [data-action="openRecord"]').first().click();
+  await page.waitForFunction(id=>decodeURIComponent(location.hash.slice(1))===id,source.deskId);
+  await page.getByText(source.quote,{exact:false}).first().waitFor();
+  await page.getByRole('button',{name:'내 작업 방식으로 돌아가기'}).click();
+  await page.locator('.work-pattern-item').waitFor();
+
+  // 직접 고치면 새 판이 되고 출처가 사용자 수정으로 남는다. 근거는 그대로 따라온다.
+  await page.locator('[data-action="editWorkPatternItem"]').click();
+  await page.locator('#dialogContent textarea[name="text"]').fill('구현 전에 실패하는 테스트를 먼저 쓴다');
+  await page.locator('#confirm').click();
+  await page.waitForFunction(()=>document.querySelector('.work-pattern-source')?.dataset.source==='user');
+  assert.equal(await board.locator('h2').innerText(),'판 2');
+  assert.equal(await page.locator('.work-pattern-source').innerText(),'사용자 수정');
+  assert.equal(await page.locator('.work-pattern-evidence li').count(),3);
+  assert.match(await page.locator('.work-pattern-text').innerText(),/실패하는 테스트/);
+
+  // 작성창 체크: 자동 참고로 시작하고, 합의 모드에서는 비활성화되며 안내가 보인다.
+  const writer=await post('createTask',{projectId:project.id,name:'작성창 확인'});
+  await post('move',{deskId:writer.id,provider:'codex',expectedOwner:null,revision:0});
+  await page.goto(app.url+'/#'+writer.id);
+  await page.locator('#modelButton.codex').waitFor();
+  await page.locator('#workPatternChoice').waitFor();
+  const apply=page.locator('#workPatternApply');
+  assert.equal(await apply.isChecked(),true);
+  assert.equal(await apply.isDisabled(),false);
+  await apply.uncheck();
+  const patternHint=page.locator('#workPatternHint');
+  assert.equal(await patternHint.isVisible(),false);
+  await apply.check();
+  assert.equal(await patternHint.isVisible(),true);
+  assert.equal(await patternHint.innerText(),'기존에 내가 작업했던 방식 중 이번 지시에 맞는 게 있다면 찾아서 같은 방식으로 작업해요.');
+  for(const choice of ['#designMode','#planMode','#buildMode']){
+    await apply.check();
+    await page.locator('#collaborationMode').click();
+    await page.locator(choice).click();
+    assert.equal(await apply.isChecked(),false,choice);
+    assert.ok(await apply.isDisabled(),choice);
+    assert.match(await page.locator('#workPatternHint').innerText(),/합의 리뷰에서는/);
+    await page.locator('#collaborationMode').click();
+    await page.locator('#clearCollaborationMode').click();
+    assert.equal(await apply.isDisabled(),false);
+    assert.equal(await apply.isChecked(),true);
+  }
+  // 합의 리뷰는 검토 대상을 고르는 창을 거쳐 선택된다.
+  await apply.check();
+  await page.locator('#collaborationMode').click();
+  await page.locator('#consensusReviewMode').click();
+  await page.locator('#dialogContent select[name="reviewType"]').selectOption({index:1});
+  await page.locator('#dialogContent textarea[name="reviewPaths"]').fill('README.md');
+  await page.locator('#confirm').click();
+  await page.locator('#modal').waitFor({state:'hidden'});
+  await page.locator('#reviewSelection').waitFor();
+  assert.equal(await apply.isChecked(),false,'합의 리뷰');
+  assert.ok(await apply.isDisabled(),'합의 리뷰');
+  assert.match(await page.locator('#workPatternHint').innerText(),/합의 리뷰에서는/);
+  await page.locator('#collaborationMode').click();
+  await page.locator('#clearCollaborationMode').click();
+  assert.equal(await apply.isDisabled(),false);
+  assert.equal(await apply.isChecked(),true);
+  await page.locator('#collaborationMode').click();
+  await page.locator('#independentReviewMode').click();
+  assert.equal(await apply.isDisabled(),true);
+  assert.equal(await apply.isChecked(),false);
+  assert.match(await page.locator('#workPatternHint').innerText(),/독립 리뷰에서는/);
+  await page.locator('#collaborationMode').click();
+  await page.locator('#clearCollaborationMode').click();
+
+  // 보내면 판 번호와 선택 결과가 공책에 표시된다. 다음 새 지시도 자동 참고로 시작한다.
+  await apply.check();
+  await page.getByLabel('지시 내용').fill('이번 변경을 정리해 주세요.');
+  await page.locator('#send').click();
+  await settled(writer.id,1);
+  const {runs:applied}=await get('/api/state?deskId='+encodeURIComponent(writer.id));
+  const sent=applied.find(run=>run.deskId===writer.id);
+  assert.equal(sent.workPatternVersion,2);
+  assert.match(JSON.parse(sent.workPatternSent)?.[0] ?? '',/실패하는 테스트/);
+  const receipt=page.locator('.book-section details[data-entry^="work-pattern-"]');
+  await receipt.getByText('작업 방식 판 2에서 1개 전달',{exact:true}).click();
+  assert.match(await receipt.locator('li').innerText(),/실패하는 테스트/);
+  assert.equal(await apply.isChecked(),true);
+
+  // 입력 출처: 첨부만 보낸 요청은 앱 생성 문구, 건네기 문구를 직접 입력한 요청은 직접 입력, 건네기 버튼은 고른 행동으로 저장된다.
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==','base64');
+  await page.locator('#files').setInputFiles({name:'note.png',mimeType:'image/png',buffer:png});
+  await page.locator('#chips .chip').getByText('note.png').waitFor();
+  await until(async()=>!(await page.locator('#send').isDisabled()),'첨부 전송 버튼');
+  await apply.uncheck();
+  await page.locator('#send').click();
+  const afterAttachment=await settled(writer.id,2);
+  // The database may finish before this window receives its SSE update.
+  // Wait for the second turn's result before entering the next instruction.
+  const attachmentRun=afterAttachment.find(run=>run.id!==sent.id);
+  await page.locator('#turn-'+attachmentRun.id+' [data-outcome]').waitFor();
+  const {runs:afterOff}=await get('/api/state?deskId='+encodeURIComponent(writer.id));
+  assert.deepEqual(afterOff.filter(run=>run.deskId===writer.id).map(run=>run.workPatternVersion??null),[2,null]);
+  const phrase=handoffPrompt('review',false);
+  await page.getByLabel('지시 내용').fill(phrase);
+  await page.locator('#send').click();
+  await settled(writer.id,3);
+  // 건네기 버튼은 공책마다 한 번씩, 리뷰·구현·독립 리뷰를 고른다. 각 공책에는 Codex의 결과가 있어 Claude에게 맡기는 건네기가 된다.
+  const handed={};
+  for(const action of ['review','implement','independentReview']){
+    const task=await post('createTask',{projectId:project.id,name:'건네기 '+action});
+    await post('move',{deskId:task.id,provider:'codex',expectedOwner:null,revision:0});
+    await post('submit',{deskId:task.id,provider:'codex',purpose:'chat',prompt:'건네기 전 작업 '+action,requestId:crypto.randomUUID()});
+    await settled(task.id,1);
+    await page.goto(app.url+'/#'+task.id);
+    await page.locator('#modelButton.codex').waitFor();
+    await page.getByRole('button',{name:'공책 건네기',exact:true}).click();
+    await page.locator('.drop[data-id="claude"][data-purpose="'+action+'"]').click({force:true});
+    await settled(task.id,2);
+    const {runs}=await get('/api/state?deskId='+encodeURIComponent(task.id));
+    const handoff=runs.find(run=>run.deskId===task.id && run.provider==='claude');
+    assert.equal(handoff.workPatternVersion,null,action);
+    assert.equal(handoff.workPatternSent,null,action);
+    handed[action]=task.id;
+  }
+
+  // 덮어쓰기 확인을 거쳐 재측정을 시작하면 편집이 잠기고, 중지하면 현재 판 그대로 다시 열린다.
+  mode='hold';
+  await openTab();
+  await page.locator('[data-action="remeasureWorkPattern"]').click();
+  await page.locator('#modal').waitFor();
+  assert.match(await page.locator('#dialogContent').innerText(),/직접 고친 문장이 바뀌거나 삭제한 항목이 다시 생길 수 있어요/);
+  assert.equal(analyses.length,1);
+  assert.equal((await view()).status.editLocked,false);
+  await page.locator('#confirm').click();
+  await until(()=>analyses.length===2,'재측정 시작');
+  await page.locator('.work-pattern-running').waitFor();
+  for(const action of ['editWorkPatternItem','removeWorkPatternItem','addWorkPatternItem'])
+    assert.ok(await page.locator('[data-action="'+action+'"]').first().isDisabled(),action);
+  const blocked=await page.request.post(app.url+'/api/editWorkPattern',{data:{projectId:project.id,items:[]}});
+  assert.equal(blocked.ok(),false);
+  await page.locator('[data-action="stopWorkPattern"]').click();
+  await outcome('stopped').waitFor();
+  assert.match(await outcome('stopped').innerText(),/분석을 중지했어요/);
+  assert.ok(await page.locator('[data-action="editWorkPatternItem"]').isEnabled());
+  hold.resolve();
+  await sleep(300);
+  const kept=await view();
+  assert.equal(kept.pattern.version,2);
+  assert.equal(kept.status.editLocked,false);
+  assert.equal(await board.locator('h2').innerText(),'판 2');
+
+  // 다시 재측정하면 판 전체가 새 판으로 바뀌고 출처가 AI 재측정으로 남는다.
+  mode='replace';
+  await page.locator('[data-action="remeasureWorkPattern"]').click();
+  await page.locator('#confirm').click();
+  await outcome('registered').waitFor();
+  assert.equal(await board.locator('h2').innerText(),'판 3');
+  assert.equal(await page.locator('.work-pattern-source').innerText(),'AI 재측정');
+  assert.match(await page.locator('.work-pattern-text').innerText(),/영향 범위/);
+  assert.equal(await page.locator('.work-pattern-item').count(),1);
+
+  // 이 분석 자료에서 입력 출처가 구분돼 있다.
+  const input=analyses.at(-1);
+  const writerBook=Object.entries(input).filter(([name])=>/^notebook-/.test(name)).map(([,body])=>JSON.parse(body)).find(book=>book.deskId===writer.id);
+  const texts=writerBook.items.map(item=>item.text.trim());
+  assert.ok(texts.includes('이번 변경을 정리해 주세요.'));
+  assert.equal(texts.filter(text=>text===phrase.trim()).length,1,'직접 입력한 건네기 문구는 사용자 글로 남고, 건네기 버튼의 문구는 빠진다');
+  assert.ok(!texts.includes('첨부 자료를 확인해 주세요.'));
+  const handoffs=JSON.parse(input['index.json']).handoffs;
+  for(const action of ['review','implement','independentReview']){
+    assert.equal(handoffs.requested[action],1,action);
+    assert.equal(handoffs.toOther[action],1,action);
+    const books=Object.entries(input).filter(([name])=>/^notebook-/.test(name)).map(([,body])=>JSON.parse(body));
+    const rows=books.find(book=>book.deskId===handed[action]).handoffs;
+    assert.deepEqual(rows.map(row=>[row.level,row.action,row.provider]),[['toOther',action,'claude']],action);
+  }
+  assert.equal(handoffs.general,0);
+  assert.equal(handoffs.unidentified,0);
+  // 건네기 문구를 직접 입력한 요청과 첨부만 보낸 요청은 건네기로 세지 않는다.
+  assert.deepEqual(writerBook.handoffs,[]);
+
+  // Another window saved a new item while this edit dialog was open.
+  await page.locator('[data-action="editWorkPatternItem"]').click();
+  const draft=page.locator('#dialogContent textarea[name="text"]');
+  await draft.fill('아직 저장하지 않은 문장');
+  const old=(await view()).pattern;
+  const saved=await post('editWorkPattern',{projectId:project.id,expectedVersion:old.version,
+    items:[...old.items,{text:'다른 창에서 추가한 문장'}]});
+  const conflict=page.waitForResponse(res=>res.url().endsWith('/api/editWorkPattern'));
+  await page.locator('#confirm').click();
+  const rejected=await conflict;
+  assert.equal(rejected.status(),409);
+  assert.equal((await rejected.json()).code,'work_pattern_changed');
+  await page.locator('#dialogError').filter({hasText:/최신 판/}).waitFor();
+  assert.equal(await draft.inputValue(),'아직 저장하지 않은 문장');
+  await page.locator('#dismiss').click();
+  await page.getByText('다른 창에서 추가한 문장',{exact:true}).waitFor();
+  assert.deepEqual((await view()).pattern,saved.pattern);
 });

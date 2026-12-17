@@ -6,7 +6,7 @@
 
 **Codex CLI와 Claude Code에 작업을 맡기고, 두 AI의 답변과 코드 리뷰를 한 공책에서 읽는 Windows 앱**
 
-![Windows](https://img.shields.io/badge/Windows-11-0078D4) ![Node.js](https://img.shields.io/badge/Node.js-22.17%2B-5FA04E?logo=nodedotjs&logoColor=white) ![.NET](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white) [![MIT License](https://img.shields.io/badge/License-MIT-B5522B)](LICENSE)
+![Windows](https://img.shields.io/badge/Windows-11-0078D4) ![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white) ![.NET](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white) [![MIT License](https://img.shields.io/badge/License-MIT-B5522B)](LICENSE)
 
 한국어 · [English](README.en.md)
 
@@ -14,31 +14,38 @@
 
 </div>
 
-예를 들어 Codex에게 기능 하나를 구현하게 한 뒤, 같은 공책을 Claude에게 건네 코드 리뷰를 맡길 수 있어요. Claude는 원래 요청과 Codex가 바꾼 코드를 함께 읽어요. 두 터미널 사이에서 설명과 diff를 복사할 필요가 없어요.
-
-Desks에서는 내 PC의 프로젝트 폴더마다 **프로젝트 책상**을 만들고, 작업마다 **공책**을 한 권 열어요. 공책에는 지시, 질문에 내린 결정, 답변과 변경 기록이 순서대로 남아요.
+프로젝트 폴더마다 **책상**을 만들고, 작업마다 **공책**을 열어요. Codex가 구현한 결과를 Claude에게 건네면 원래 요청과 변경본을 함께 읽고 리뷰해요.
 
 ![독서 노트 예시 프로젝트에서 Claude가 쓴 서재 필터 설계에 Codex가 동의한 Desks 작업 화면](docs/work-notebook.png)
 
 *예시 데이터로 만든 설계 합의 화면이에요.*
 
+## 첫 공개 버전에서 달라진 점
+
+- 서버를 C#과 .NET 10으로 옮겼어요. TypeScript 화면은 미리 빌드해 두어 Desks 실행에 Node.js가 필요 없어요.
+- 같은 폴더에서 여러 공책의 프로젝트 리뷰를 함께 실행할 수 있어요. 폴더가 겹치는 구현 작업은 리뷰가 끝날 때까지 기다려요.
+- 전송 직후 연결이 끊기면 원래 요청 ID와 첨부로 접수 여부를 다시 확인해요. 실행 종료가 불확실하면 확인 전까지 같은 폴더의 다음 구현을 보류해요.
+
+**기존 사용자**는 업데이트 전에 트레이와 콘솔에서 Desks를 종료하고 [공책과 보관 파일을 함께 백업](docs/USER-GUIDE.md#저장-위치와-복구)하세요. 새 버전은 기존 공책을 같은 위치에서 열어요. [이관과 복구 안내](docs/AI-MIGRATION.md)
+
 ## 빠른 시작
 
 ### 준비물
 
-- **Windows** (Windows 11에서 확인) · **[Node.js](https://nodejs.org/) 22.17 이상** · **Git**
-- **[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)** · **[Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)** — Windows 앱을 빌드하고 실행할 때 필요해요.
+- **Windows** (Windows 11에서 확인) · **Git** · **[.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0)** · **[Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)**
 - **[Codex CLI](https://developers.openai.com/codex/cli/)** 또는 **[Claude Code](https://code.claude.com/docs/en/overview)** — 사용할 CLI에 `codex login` 또는 `claude auth login`으로 로그인하세요. 공책 하나를 시작하는 데는 하나면 충분하고, 두 AI의 비교·합의에는 둘 다 필요해요.
 
 ### 실행
 
-저장소를 복제하거나 ZIP을 푼 뒤, `package.json`이 있는 폴더에서 실행하세요. npm 패키지는 설치하지 않아도 돼요.
+저장소를 복제하거나 ZIP을 푼 뒤 [Desks.cmd](Desks.cmd)를 더블클릭하세요. 첫 실행에는 NuGet 패키지를 복원하고 Windows 앱과 C# 서버를 빌드해요. TypeScript로 만든 화면은 저장소에 들어 있어요.
+
+브라우저에서 쓰려면 저장소 루트에서 다음 명령을 실행하고 콘솔에 표시된 주소(기본 `http://127.0.0.1:43817`)를 여세요. 서버는 **Ctrl+C**로 종료해요.
 
 ```powershell
-npm start
+dotnet run --project features/api/backend/Desks.Server.csproj -c Release --no-launch-profile
 ```
 
-[Desks.cmd](Desks.cmd)를 더블클릭해도 돼요. 첫 실행에는 앱을 빌드하느라 시간이 걸리고, NuGet에서 WebView2 패키지를 내려받아요. 브라우저로 쓰려면 `npm run serve`를 실행하고 `http://127.0.0.1:43817`을 여세요.
+Desks 자체는 Node.js나 `npm install` 없이 실행돼요. 개발·테스트와 선택 기능인 `desks-local`은 Node.js 22.17 이상을 사용해요. npm으로 설치한 CLI나 작업 프로젝트에 필요한 도구는 따로 준비하세요. [개발 가이드](docs/DEVELOPMENT.md)
 
 ### 첫 공책 열기
 
@@ -46,44 +53,36 @@ npm start
 2. Codex 또는 Claude 좌석에서 **공책 놓기**를 눌러 첫 지시를 받을 AI를 정해요.
 3. 입력창에 “README와 실행 스크립트를 읽고, 이 프로젝트를 처음 실행하는 방법을 알려 주세요”라고 적고 **보내기**를 누르세요. 답변은 같은 공책에 나타나요.
 
-첫 답변을 다른 AI에게 건네 보고 싶다면, 내 프로젝트의 실행 안내를 예제로 리뷰부터 수정과 완료까지 화면을 보며 따라 해 보세요. [Desks 첫 공책 입문서](docs/FIRST-NOTEBOOK.md)
+[그림으로 따라 하는 첫 공책과 리뷰](docs/FIRST-NOTEBOOK.md)
 
 > [!IMPORTANT]
 > 구현을 맡기면 AI가 선택한 폴더의 파일을 직접 수정할 수 있어요. 중요한 변경은 먼저 커밋해 두세요.
 
-## 주요 기능
+## 협업 모드
 
-### 협업 모드
+입력창의 **작업 방식**에서 선택하세요. [모드별 사용법](docs/USER-GUIDE.md#협업-모드)
 
-| 모드 | 결과 | 프로젝트 파일 수정 |
-|---|---|:---:|
-| **방향 비교** | 두 AI의 원안과 교차 리뷰, 추천 방향 | 없음 |
-| **설계 합의** | 두 AI가 동의한 설계안 또는 끝까지 합의하지 못한 쟁점 | 없음 |
-| **구현 합의** | 합의한 계획에 따른 구현과 상대 AI의 검토 (Git 프로젝트 필요) | 있음 |
+| 하고 싶은 일 | 선택 |
+|---|---|
+| 두 AI의 제안과 교차 리뷰 읽기 | 방향 비교 |
+| 작성자를 가리고 짧은 답 두 개 비교하기 | 가리고 고르기 |
+| 두 AI가 동의한 설계안 받기 | 설계 합의 |
+| Git 작업 폴더에서 계획·구현·검토 맡기기 | 구현 합의 |
+| 한 AI에게 새로 검토받거나 두 AI의 쟁점별 의견 확인하기 | 독립 리뷰 · 합의 리뷰 |
+| 담당 AI와 작업 순서를 최대 5단계까지 저장하기 | 흐름 추가 |
 
 ### 작업 공책
 
-- **인수인계** — 공책을 상대 좌석에 놓아 직전 결과의 리뷰나 구현을 맡겨요.
-- **공책 내보내기** — 답변 하나나 공책 전체를 Markdown으로 복사해요. 그림까지 공유하려면 파일로 저장하세요. [내보내는 방법](docs/USER-GUIDE.md#공책-내보내기)
-- **다른 공책 참조** — 입력창에서 `#공책이름`으로 같은 프로젝트의 공책을 고르면, AI가 지시를 보낸 시점의 자료를 읽어요. [공책이나 답변을 참조하는 방법](docs/USER-GUIDE.md#다른-공책-참조하기)
-- **변경본 보관** — 일반 구현 전후의 Git 변경을 저장해 나중에도 당시 판본을 리뷰해요.
-- **결정 요청** — AI의 질문에 답하면 같은 작업이 이어져요. 여러 작업에 적용할 기준은 프로젝트 결정으로 남겨요.
-- **실행 중 조작** — 진행 중인 AI에 지시를 보태거나 다음 지시를 예약하고, 멈춘 뒤 지시를 바꿔요.
-- **참고 자료** — 이미지·PDF·텍스트·코드를 첨부하거나 프로젝트에 참고 폴더를 등록해요. Codex로 PDF를 읽으려면 `pdftotext`가 필요해요.
-- **스킬** — 입력창에 `$`를 입력해 담당 AI의 스킬을 골라요.
-
-### 앱
-
-- **알림과 미니바** — 창을 닫아도 트레이에서 작업을 계속하고, 답변과 결정 요청을 알려줘요.
-- **사용량** — 주간 잔여량, 호출별 토큰, 예상 API 비용을 표시해요. CLI가 제공하지 않은 수치는 확인할 수 없다고 표시해요.
-- **복구** — 공책과 실행 기록을 보관하고, 중단된 작업을 확인해 이어가요.
-- **표시 언어** — 한국어와 영어를 지원해요.
+- `#`으로 [다른 공책을 참조](docs/USER-GUIDE.md#다른-공책-참조하기)하고 `$`로 스킬을 골라요. 이미지·PDF·텍스트·코드를 첨부할 수 있어요. Codex가 PDF를 읽으려면 `pdftotext`가 필요해요.
+- [워크트리](docs/USER-GUIDE.md#저장소)를 나눠 여러 구현을 동시에 진행하고 검증한 커밋을 기본 폴더에 반영해요.
+- 진행 중인 지시를 보충하거나 다음 지시를 예약해요. 창을 닫아도 트레이에서 작업이 이어지고, 알림과 미니바로 내 차례를 확인해요.
+- 호출별 토큰과 예상 비용, 주간 잔여량을 확인하고 [공책을 Markdown으로 내보내요](docs/USER-GUIDE.md#공책-내보내기).
 
 ## 데이터와 보안
 
 - **로컬 서버** — 서버는 이 PC의 `127.0.0.1`에서만 열려요. 공책과 첨부는 `%LOCALAPPDATA%\Desks`에 저장해요. [백업과 복구](docs/USER-GUIDE.md#저장-위치와-복구)
 - **AI에 전달하는 자료** — 로그인한 CLI 계정으로 실행하며 요청, 관련 공책 기록, 첨부, AI가 읽은 프로젝트 파일이 해당 서비스로 전달될 수 있어요. 사용량도 그 계정에서 차감돼요.
-- **파일 변경** — 일반 구현은 프로젝트 폴더에서 바로 실행해요. 구현 합의는 작업 사본을 수정한 뒤 제출한 변경을 원본에 적용해요. 대화·설계와 리뷰에서도 AI가 조회와 테스트에 셸 명령을 쓸 수 있으며, 파일을 바꾸지 않도록 지시하지만 쓰기를 강제로 막지는 않아요. [실행 권한과 저장 구조](docs/ARCHITECTURE.md)
+- **파일 변경** — 일반 구현은 공책의 작업 폴더에서 직접 실행해요. 구현 합의는 작업 사본을 수정하고 제출한 변경을 원본에 적용해요. 대화·설계에는 편집 금지를 지시해요. 일반 공책·프로젝트 리뷰에서 Codex는 읽기 전용으로 실행하고 Claude의 셸 명령은 조회로 제한해요. 설치된 Claude 훅과 스킬 명령은 파일에 쓸 수 있어요. [실행 권한](docs/ARCHITECTURE.md)
 
 ## 문서
 

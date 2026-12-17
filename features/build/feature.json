@@ -1,0 +1,121 @@
+{
+  "summary": "제안한 범위와 외부 편집을 대조하고 동의한 판본과 검증 입력만 발행해요.",
+  "dependsOn": ["edits", "files", "execution", "protocol", "flow", "providers", "language", "notebook", "workspaces"],
+  "adapters": ["build-boundary.cs"],
+  "tasks": {
+    "publish": {
+      "title": "미적용 파일만 반영",
+      "at": ["backend/Publish.cs", "private async Task<JObject> Publish("],
+      "caller": ["features/build/backend/Proposals.cs", "return await Publish("],
+      "example": ["build.test.mjs", "부분 적용을 재개하면"],
+      "rule": "원본·승인·중단을 대조해 남은 파일만 쓰고 발행 직전에 다시 읽어요. 기록 저장이 실패해도 쓰기 권한을 지워요.",
+      "cases": "cases.json"
+    },
+    "intent": {
+      "title": "중단 후 파일 대조",
+      "at": ["backend/IntentRecovery.cs", "public static List<JObject> Compare("],
+      "caller": ["features/build/backend/BuildWorkspace.cs", "IntentRecovery.Compare("],
+      "example": ["build.test.mjs", "취소 대조는 Git에"],
+      "rule": "Git 목록에 없는 경로도 원본에 있으면 제외해요. 프로세스가 남아 있을 땐 대조하거나 점유를 풀지 않아요.",
+      "cases": "cases.json"
+    },
+    "scope": {
+      "title": "외부 편집과 제안 범위",
+      "at": ["backend/SubmissionScope.cs", "public static async Task<bool> KeepsExternal("],
+      "caller": ["features/build/backend/Proposals.cs", "SubmissionScope.KeepsExternal("],
+      "example": ["build.test.mjs", "사용자가 지운 줄을"],
+      "rule": "외부 편집을 누적해서 보호해요. 작성자 판별이 어려운 경로와 확정된 변경을 구분해요."
+    },
+    "review": {
+      "title": "검토 범위와 근거",
+      "at": ["backend/ReviewInputs.cs", "public static JObject? Scope("],
+      "caller": ["features/build/backend/BuildContext.cs", "ReviewInputs.Scope("],
+      "example": ["build.test.mjs", "이전 입력의 대조 근거"],
+      "rule": "이전 기준·입력·환경을 대조할 수 없으면 단위 전체를 검토해요. 재검증도 같은 명령 판정 규칙을 사용해요."
+    },
+    "followup": {
+      "title": "후속 항목과 사용자 확인",
+      "at": ["backend/BuildHistory.cs", "internal JObject ReadBuildState("],
+      "caller": ["features/build/backend/BuildCards.cs", "var s = ReadBuildState("],
+      "example": ["build.test.mjs", "옛 후속 항목의 식별자"],
+      "rule": "기존 항목의 ID를 보존해요. 중단·적용 중에는 직접 확인 결과를 받지 않아요."
+    },
+    "action": {
+      "title": "사용자 결정과 승인",
+      "at": ["backend/Actions.cs", "public bool BuildAction("],
+      "example": ["test/build.test.mjs", "직접 확인은 같은 기준·판본"],
+      "caller": ["features/api/backend/Commands.cs", "store.BuildAction("],
+      "rule": "같은 기준·판본·입력의 최신 확인만 받으며 결정 시점과 질문 ID를 재확인해요."
+    },
+    "claim": {
+      "title": "합의된 단계 인수",
+      "at": ["backend/Dispatch.cs", "public JObject? ClaimBuild("],
+      "example": ["test/build.test.mjs", "저장된 구현·검토 예약과 뒤늦은"],
+      "caller": ["features/execution/backend/WorkerPool.cs", "store.ClaimBuild("],
+      "rule": "인수 직전에 합의와 점유를 확인하고 합의가 사라지면 재계획해요."
+    },
+    "card": {
+      "title": "구현 카드·판본 확인",
+      "at": ["build-view.ts", "function buildCard("],
+      "example": ["test/build.test.mjs", "브라우저에서 입력창으로 시작하고"],
+      "caller": ["features/screen/app.ts", "rows+=buildCard(r)"],
+      "rule": "원본 반영과 계획 승인을 구분하고 응답을 기다릴 때 초안을 유지해요."
+    },
+    "criteria": {
+      "title": "계획·검토 기준",
+      "at": ["backend/PlanRules.cs", "public static JArray Validate("],
+      "example": ["test/build.test.mjs", "편집 범위는 계획 스키마에"],
+      "caller": ["features/build/backend/BuildResponse.cs", "PlanRules.Validate("],
+      "rule": "단위별 필수 기준과 선행 순서를 확인하고 재검토 시 현재 판본·입력·시도의 근거만 받아요."
+    },
+    "receipt": {
+      "title": "응답 중복과 지연 도착",
+      "at": ["backend/Settlement.cs", "private string? Settle("],
+      "example": ["test/build.test.mjs", "같은 구현 시도의 응답"],
+      "caller": ["features/build/backend/Settlement.cs", "string? disposition = Settle("],
+      "rule": "같은 시도·결과는 한 번만 반영해요. 이전 합의가 없는 응답으로 현재 단계를 완료하지 않아요."
+    }
+  },
+  "regression": {
+    "test/build.test.mjs": [
+      "추가 지시 후 중단과 종료 미확인", "저장된 구현·검토 예약과 뒤늦은", "직접 확인은 같은 기준·판본", "편집 범위는 계획 스키마에",
+      "구현 합의는 관련 문서를",
+      "이전 공책의 구현 첨부", "같은 구현 시도의 응답", "구현 합의는 독립 질문의", "구현 카드의 현재 단계와", "필수 검증 기준이 빠진",
+      "AI가 묻는 대신 정한", "목표 공책의 기본 초안으로", "구현 합의 좌석은 현재", "구현 합의 두 좌석은", "구현 합의 양 좌석이",
+      "구현 합의에서 지정한", "합의 요약은 첫 지시와", "구현 합의는 시작 시점의", "경로 문자열은 경계까지", "재계획한 지적을 새",
+      "계획 질문에서는 역할", "이전에 자동 통과로", "프로젝트에서 Claude", "두 번째 단위의 명령도", "입력창 지시는 실행에",
+      "리뷰 두 개를 거친", "계획만 맡긴 경우 기준", "구현자 보고만으로 승인할", "세 번째 수정 요청에도", "같은 구현 요청 재전송은",
+      "표현이 다른 새 구현", "확인 항목 선택 사이에", "같은 제목의 확인 항목은", "선택 직후 중단한 예전", "동일 지시 후속 실행을",
+      "계획 전에 중단한 후속", "후속 실행이 미합의와", "같은 이름의 두 단위에서", "미합의로 넘어간 단위에", "작업 밖 편집이 원인인",
+      "기준 문구 후속 실행은", "질문 답변에서 지정한", "같은 환경 문제는 한", "기준 문구·실행 환경", "잘못 제출한 지적 근거는",
+      "근거 보완 뒤에도 누락된", "등록된 dotnet", "검토 분류는 단언 실패와", "열린 코드 지적은 현재", "세 번째 검토에도 남은",
+      "등록한 테스트 명령이", "세 번 지적이 남아", "검증 명령은 실행 사본", "채택된 설계에서 작성자와",
+      "시작 기준본의 스테이징·삭제·미추적·큰", "다음 단위의 테스트", "계획의 빈 입력 목록은", "선택 기준의 큰 입력",
+      "수정 요청에서 확인된", "계획을 두 번 반대해도", "강제로 진행한 계획의", "기준 변경·지시·재시도·병합·중단의",
+      "계획 동의·반대와 환경·권한의", "환경 대기 뒤에는 합의한", "판본 미합의 뒤 프로젝트", "권한 확인과 역할 변경은",
+      "미합의로 넘어간 단위 다음에", "계획 재시도에는 차단"
+    ],
+    "test/cli.test.mjs": ["요약 CLI는 선택한", "요약 모델이 거절되면", "구현 합의의 Claude는", "명령 검증기도 Desks"],
+    "test/skills.test.mjs": ["구현 합의의 기록은"],
+    "test/test-counts.test.mjs": ["실제 Node 실행에서", "trx 집계는 실제", "기록을 남기지 못하는"]
+  },
+  "policies": ["backend/ArtifactRules.cs", "backend/PlanRules.cs"],
+  "browser": {
+    "test/build.test.mjs": [
+      "브라우저에서 입력창으로 시작하고", "병합 버튼은 현재 질문", "계획을 두 번 제출해도", "완료 보고를 새 형식으로",
+      "완료 이력은 확인이", "중단 대조 상세에서", "Chrome에서 Claude", "완료 카드에서 재검토", "Chrome의 최신",
+      "브라우저에서 같은 제목", "Chrome에서 기준을"
+    ],
+    "test/browser.test.mjs": ["구현 합의의 여러 답변을"]
+  },
+  "optional": {
+    "test/build-live.test.mjs": ["실제 구현 합의 ·"],
+    "test/build.test.mjs": [
+      "제출·완료의 편집 범위는", "완료 카드와 제출 판본에서", "기준이 이름 붙이지", "부분 적용 뒤 재계획하고", "원본 두 파일 사이에",
+      "부분 적용 후 외부", "직접 확인 관찰을 재개와", "사용자 직접 확인 창에서", "실제 배타 적용과 고정", "재검토는 직전 판본과",
+      "선택 이어가기는 부모", "검토 도중 외부 편집을", "파일 변경 화면은 제출", "입력만 바뀌면 새 E로", "두 파일 중 한 파일만",
+      "검토자는 작업 밖 변경", "등록 명령을 Windows", "서버 프로세스가 종료되면", "v2에 실릴 이전 제출", "긴 UTF-8 소스는",
+      "보류한 병합을 다음", "Windows 제한"
+    ]
+  }
+}

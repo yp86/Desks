@@ -1,0 +1,150 @@
+{
+  "identity": [
+    {
+      "id": "legacy-design",
+      "input": {
+        "existing": {
+          "deskId": "d",
+          "provider": "codex",
+          "purpose": "design",
+          "prompt": "p",
+          "refId": null,
+          "workPatternVersion": 2
+        },
+        "first": {},
+        "request": {
+          "deskId": "d",
+          "provider": "codex",
+          "purpose": "chat",
+          "prompt": "p",
+          "independentReview": false,
+          "patternRequest": "pinned",
+          "workPatternVersion": 2,
+          "source": {
+            "origin": null,
+            "action": null
+          }
+        }
+      },
+      "expected": true
+    },
+    {
+      "id": "changed-provider",
+      "input": {
+        "existing": {
+          "deskId": "d",
+          "provider": "codex",
+          "purpose": "design",
+          "prompt": "p",
+          "refId": null,
+          "workPatternVersion": 2
+        },
+        "first": {},
+        "request": {
+          "deskId": "d",
+          "provider": "claude",
+          "purpose": "chat",
+          "prompt": "p",
+          "independentReview": false,
+          "patternRequest": "pinned",
+          "workPatternVersion": 2,
+          "source": {
+            "origin": null,
+            "action": null
+          }
+        }
+      },
+      "expected": false
+    },
+    {
+      "id": "changed-source",
+      "input": {
+        "existing": {
+          "deskId": "d",
+          "provider": "codex",
+          "purpose": "design",
+          "prompt": "p",
+          "refId": null,
+          "workPatternVersion": 2
+        },
+        "first": {},
+        "request": {
+          "deskId": "d",
+          "provider": "codex",
+          "purpose": "chat",
+          "prompt": "p",
+          "independentReview": false,
+          "patternRequest": "pinned",
+          "workPatternVersion": 2,
+          "source": {
+            "origin": "typed",
+            "action": null
+          }
+        }
+      },
+      "expected": false
+    },
+    {
+      "id": "changed-prompt",
+      "input": {
+        "existing": {
+          "deskId": "d",
+          "provider": "codex",
+          "purpose": "design",
+          "prompt": "p",
+          "refId": null,
+          "workPatternVersion": 2
+        },
+        "first": {},
+        "request": {
+          "deskId": "d",
+          "provider": "codex",
+          "purpose": "chat",
+          "prompt": "other",
+          "independentReview": false,
+          "patternRequest": "pinned",
+          "workPatternVersion": 2,
+          "source": {
+            "origin": null,
+            "action": null
+          }
+        }
+      },
+      "expected": false
+    },
+    {
+      "id": "changed-pattern",
+      "input": {
+        "existing": {
+          "deskId": "d",
+          "provider": "codex",
+          "purpose": "design",
+          "prompt": "p",
+          "refId": null,
+          "workPatternVersion": 2
+        },
+        "first": {},
+        "request": {
+          "deskId": "d",
+          "provider": "codex",
+          "purpose": "chat",
+          "prompt": "p",
+          "independentReview": false,
+          "patternRequest": "pinned",
+          "workPatternVersion": 3,
+          "source": {
+            "origin": null,
+            "action": null
+          }
+        }
+      },
+      "expected": false
+    }
+  ],
+  "publication": [
+    {"id": "unknown", "input": {"state": "unknown"}, "expected": "hold"},
+    {"id": "succeeded", "input": {"state": "succeeded"}, "expected": "finish"},
+    {"id": "failed", "input": {"state": "failed"}, "expected": "clear"},
+    {"id": "missing", "input": {"state": null}, "expected": "clear"}
+  ]
+}

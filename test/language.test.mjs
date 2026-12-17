@@ -1,17 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,readFile,readdir,rm} from 'node:fs/promises';
+import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {createRequire} from 'node:module';
 import {DatabaseSync} from 'node:sqlite';
-import {startDesks} from '../server.mjs';
-import {defaultLanguage} from '../public/languages.js';
-import {translate} from '../public/i18n.js';
+import assets from '../features/api/backend/assets.json' with {type:'json'};
+import {startDesks} from './fixtures/server.mjs';
+import {defaultLanguage} from '../generated/language/languages.js';
+import {translate} from '../generated/language/i18n.js';
 
 test('화면 번역 키와 이름 있는 치환값이 영어 사전에 있다',async()=>{
   const dir=new URL('../public/',import.meta.url);
-  const files=(await readdir(dir)).filter(name=>/\.(html|js)$/.test(name));
+  const files=new Set(Object.entries(assets).map(([,name])=>name).filter(name=>/\.(html|js)$/.test(name)));
   const fields=text=>[...new Set(Array.from(text.matchAll(/\{(\w+)\}/g),m=>m[1]))].sort();
   for(const file of files) {
     const source=await readFile(new URL(file,dir),'utf8');
@@ -125,7 +126,8 @@ test('기록이 있는 공책에서 활동과 협업 메뉴의 언어가 바뀌�
   await page.goto(f.app.url+'/#'+task.id);
   const turn=page.locator('#turn-'+run.id);
   await turn.getByText('Response complete',{exact:true}).waitFor();
-  await turn.locator('header').getByText('Codex · Chat and design',{exact:true}).waitFor();
+  assert.equal(run.modelKind,'design');
+  await turn.locator('header').getByText('Codex · Design',{exact:true}).waitFor();
   await turn.getByText('사용자가 쓴 보내기',{exact:true}).waitFor();
   await turn.locator('.response strong').filter({hasText:'완료'}).waitFor();
   const message=page.locator('#message');
@@ -139,7 +141,7 @@ test('기록이 있는 공책에서 활동과 협업 메뉴의 언어가 바뀌�
   await post('language',{language:'ko'});
   await page.locator('#send').filter({hasText:'설계 합의 시작'}).waitFor();
   await turn.getByText('응답 완료',{exact:true}).waitFor();
-  await turn.locator('header').getByText('Codex · 대화·설계',{exact:true}).waitFor();
+  await turn.locator('header').getByText('Codex · 설계',{exact:true}).waitFor();
   await page.locator('#runUsage summary').filter({hasText:'기록된 토큰 사용량이 없어요.'}).waitFor();
   assert.equal(await turn.locator('.response strong').innerText(),'완료');
   assert.equal(await message.inputValue(),'설정');

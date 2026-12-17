@@ -1,0 +1,31 @@
+{
+  "summary": "공통 등록 목록과 환경별 설치 상태를 구분하고 불완전한 조회의 이전 목록을 보존해요.",
+  "dependsOn": ["language", "notebook", "protocol"],
+  "adapters": [],
+  "tasks": {
+    "inventory": {
+      "title": "환경별 설치 목록",
+      "at": ["backend/Settings.cs", "public void SaveExtensionChecks("],
+      "caller": ["features/extensions/backend/Lookup.cs", "store.SaveExtensionChecks("],
+      "example": ["extensions.test.mjs", "불완전한 조회는"],
+      "rule": "목록이 불완전하면 보관한 이름과 시각을 유지하고 빠진 항목은 미확인으로 표시해요."
+    },
+    "view": {
+      "title": "설치 정보와 환경 선택",
+      "at": ["extensions.ts", "function bindExtensions("],
+      "example": ["test/extensions.test.mjs", "열린 두 창은 선택한 환경"],
+      "caller": ["features/screen/app.ts", "const refreshExtensions=bindExtensions("],
+      "rule": "같은 환경의 조회 결과를 공유하고 요청했을 때만 CLI를 조회해요."
+    }
+  },
+  "regression": {
+    "test/extensions.test.mjs": [
+      "필요 목록은 공통이고", "환경별 설치 목록은 재시작 후", "CLI 프로토콜 응답에서", "조회 실패는 CLI", "파일 열기 기본값과",
+      "작업 좌석 캐릭터의"
+    ]
+  },
+  "browser": {
+    "test/extensions.test.mjs": ["열린 두 창은 선택한 환경", "모바일 전역 메뉴에서", "긴 설치 목록을 펼치고", "조회 중 창을 닫아도"],
+    "test/browser.test.mjs": ["공책에서 $ 스킬 후보를", "스킬 목록은 AI별"]
+  }
+}

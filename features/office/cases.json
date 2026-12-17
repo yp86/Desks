@@ -1,0 +1,56 @@
+{
+  "layout": [
+    {"id": "defaults", "input": {"saved": null}, "expected": {"codex": {"x": 0, "y": 0.5, "size": 100}, "claude": {"x": 1, "y": 0.5, "size": 100}}},
+    {
+      "id": "clamp",
+      "input": {
+        "saved": {
+          "codex": {
+            "x": -1,
+            "y": 1.1,
+            "size": 150
+          },
+          "claude": {
+            "size": 87
+          }
+        }
+      },
+      "expected": {
+        "codex": {
+          "x": 0,
+          "y": 1,
+          "size": 110
+        },
+        "claude": {
+          "x": 1,
+          "y": 0.5,
+          "size": 90
+        }
+      }
+    },
+    {
+      "id": "invalid",
+      "input": {
+        "saved": {
+          "claude": {
+            "x": "0",
+            "y": 0.6,
+            "size": 102.6
+          }
+        }
+      },
+      "expected": {
+        "codex": {
+          "x": 0,
+          "y": 0.5,
+          "size": 100
+        },
+        "claude": {
+          "x": 1,
+          "y": 0.6,
+          "size": 103
+        }
+      }
+    }
+  ]
+}

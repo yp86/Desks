@@ -1,0 +1,10 @@
+[
+  { "state": {"phase":"plan"}, "dispatch":true, "hold":false },
+  { "state": {"phase":"plan","stopRequested":true}, "dispatch":false, "hold":true },
+  { "state": {"phase":"review","attempt":{"id":"a"}}, "dispatch":false, "hold":false },
+  { "state": {"phase":"review","attempt":{"id":"a"},"dispatch":true}, "dispatch":true, "hold":false },
+  { "state": {"phase":"blocked","terminationPending":true}, "dispatch":false, "hold":true },
+  { "state": {"phase":"blocked","pending":{"path":"a.md"}}, "dispatch":false, "hold":true },
+  { "state": {"phase":"blocked","partialIntents":["a.md"]}, "dispatch":false, "hold":true },
+  { "state": {"phase":"blocked","partialIntents":[]}, "dispatch":false, "hold":false }
+]

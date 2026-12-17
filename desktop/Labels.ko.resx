@@ -6,9 +6,11 @@
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
   <data name="OfficeTitle" xml:space="preserve"><value>Desks · 사무실</value></data>
   <data name="OpeningOffice" xml:space="preserve"><value>사무실을 여는 중…</value></data>
+  <data name="CheckingCliUpdates" xml:space="preserve"><value>CLI 업데이트를 확인하는 중…</value></data>
   <data name="OpenDesks" xml:space="preserve"><value>Desks 열기</value></data>
   <data name="Office" xml:space="preserve"><value>사무실 전체</value></data>
   <data name="ReloadScreen" xml:space="preserve"><value>화면 새로고침</value></data>
+  <data name="OpenFileFolder" xml:space="preserve"><value>파일 위치 폴더 열기</value></data>
   <data name="Restart" xml:space="preserve"><value>앱 재시작</value></data>
   <data name="ShowBar" xml:space="preserve"><value>작업 미니바 표시</value></data>
   <data name="PinBar" xml:space="preserve"><value>미니바 항상 위에 표시</value></data>
@@ -16,7 +18,7 @@
   <data name="StartSound" xml:space="preserve"><value>실행 시작음</value></data>
   <data name="Quit" xml:space="preserve"><value>Desks 종료</value></data>
   <data name="MissingFolder" xml:space="preserve"><value>프로젝트 폴더에서 Desks.cmd를 열어 주세요.</value></data>
-  <data name="NoNode" xml:space="preserve"><value>Node.js를 실행할 수 없어요.</value></data>
+  <data name="NoServer" xml:space="preserve"><value>Desks 서버를 실행할 수 없어요. Desks.cmd로 앱을 다시 빌드해 주세요.</value></data>
   <data name="HideToTray" xml:space="preserve"><value>트레이로 최소화</value></data>
   <data name="OpenError" xml:space="preserve"><value>Desks를 열 수 없어요</value></data>
   <data name="ManualRestart" xml:space="preserve"><value>별도 콘솔에서 서버를 실행 중이에요. 변경 사항을 적용하려면 그 콘솔에서 Ctrl+C로 서버를 종료한 뒤 Desks를 종료하고 Desks.cmd를 다시 열어 주세요.</value></data>

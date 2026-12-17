@@ -1,0 +1,19 @@
+[
+  {"name":"docs/한글 파일.md","valid":true,"private":false},
+  {"name":"이미지/.env.sample","valid":true,"private":true},
+  {"name":"docs/keys.PEM","valid":true,"private":true},
+  {"name":".ssh/config","valid":true,"private":true},
+  {"name":"docs/.git/config","valid":false,"private":true},
+  {"name":"docs/git~1/HEAD","valid":false,"private":false},
+  {"name":"docs/.github/readme.md","valid":true,"private":false},
+  {"name":"keys\\credentials.json","valid":false,"private":true},
+  {"name":"/root/file","valid":false,"private":false},
+  {"name":"C:/file","valid":false,"private":false},
+  {"name":"dir//name","valid":false,"private":false},
+  {"name":"dir/../other","valid":false,"private":false},
+  {"name":"CON.txt","valid":false,"private":false},
+  {"name":"end.","valid":false,"private":false},
+  {"name":"space ","valid":false,"private":false},
+  {"name":"name:stream","valid":false,"private":false},
+  {"name":"n\u0000m","valid":false,"private":false}
+]

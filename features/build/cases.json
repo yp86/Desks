@@ -1,0 +1,122 @@
+{
+  "intent": [
+    {"id": "applied", "input": {"before": {"hash": "old"}, "after": {"hash": "new"}, "current": {"hash": "new"}}, "expected": "applied"},
+    {"id": "remaining", "input": {"before": {"hash": "old"}, "after": {"hash": "new"}, "current": {"hash": "old"}}, "expected": "remaining"},
+    {"id": "external", "input": {"before": {"hash": "old"}, "after": {"hash": "new"}, "current": {"hash": "external"}}, "expected": "changed"},
+    {"id": "deleted", "input": {"before": {"hash": "old"}, "after": null, "current": null}, "expected": "applied"},
+    {"id": "new-file", "input": {"before": null, "after": {"hash": "new"}, "current": null}, "expected": "remaining"}
+  ],
+  "publish": [
+    {
+      "id": "agreed",
+      "input": {
+        "build": {
+          "attempt": {
+            "id": "one"
+          },
+          "agreedCriteriaVersion": 2
+        },
+        "attempt": {
+          "id": "one",
+          "criteria": 2
+        },
+        "decisionVersion": 4,
+        "decisions": [
+          {
+            "version": 4
+          }
+        ]
+      },
+      "expected": true
+    },
+    {
+      "id": "stopped",
+      "input": {
+        "build": {
+          "attempt": {
+            "id": "one"
+          },
+          "agreedCriteriaVersion": 2,
+          "stopRequested": true
+        },
+        "attempt": {
+          "id": "one",
+          "criteria": 2
+        },
+        "decisionVersion": 4,
+        "decisions": [
+          {
+            "version": 4
+          }
+        ]
+      },
+      "expected": false
+    },
+    {
+      "id": "decision-changed",
+      "input": {
+        "build": {
+          "attempt": {
+            "id": "one"
+          },
+          "agreedCriteriaVersion": 2
+        },
+        "attempt": {
+          "id": "one",
+          "criteria": 2
+        },
+        "decisionVersion": 4,
+        "decisions": [
+          {
+            "version": 5
+          }
+        ]
+      },
+      "expected": false
+    },
+    {
+      "id": "new-criteria",
+      "input": {
+        "build": {
+          "attempt": {
+            "id": "one"
+          },
+          "agreedCriteriaVersion": 3
+        },
+        "attempt": {
+          "id": "one",
+          "criteria": 2
+        },
+        "decisionVersion": 4,
+        "decisions": [
+          {
+            "version": 4
+          }
+        ]
+      },
+      "expected": false
+    },
+    {
+      "id": "new-attempt",
+      "input": {
+        "build": {
+          "attempt": {
+            "id": "two"
+          },
+          "agreedCriteriaVersion": 2
+        },
+        "attempt": {
+          "id": "one",
+          "criteria": 2
+        },
+        "decisionVersion": 4,
+        "decisions": [
+          {
+            "version": 4
+          }
+        ]
+      },
+      "expected": false
+    }
+  ]
+}

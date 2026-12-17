@@ -3,14 +3,12 @@ import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,writeFile,readFile,readdir,stat,link,symlink,rename,rm} from 'node:fs/promises';
 import path from 'node:path';
 import {tmpdir} from 'node:os';
-import {Store} from '../store.mjs';
-import {executeBuild,cancelledFiles,preservesExternalLines,mentionsPath,nugetAuditNetworkError} from '../build-runner.mjs';
-import {git,blob,capture,FILE_LIMIT} from '../build-files.mjs';
-import {readRecord,record,validatePlan} from '../build-state.mjs';
-import {buildOutput} from '../build-output.mjs';
-import {summarySource} from '../build-summary.mjs';
-import {fileMentionInput,notebookReferenceInput} from '../public/response.js';
-import {createWorktree} from '../repositories.mjs';
+import {Store} from './fixtures/store.mjs';
+import {buildOutput,record,validatePlan,executeBuild,cancelledFiles,preservesExternalLines,mentionsPath,nugetAuditNetworkError,recheckCriterion} from './fixtures/build-runner.mjs';
+import {git,blob,capture,FILE_LIMIT} from './fixtures/build-files.mjs';
+
+import {fileMentionInput,notebookReferenceInput} from '../generated/notebook/response.js';
+import {createWorktree} from './fixtures/repositories.mjs';
 
 const providers={codex:{available:true},claude:{available:true}};
 const criterion={id:'C1',method:'inspect',expect:'기존 초안과 새 문구가 남는다',required:true,inputs:['draft.txt']};
@@ -29,7 +27,7 @@ async function fixture(t,scope='implement',claudeCommands=true,prompt='초안 �
   const state=()=>store.buildState(run.id),claim=()=>store.claimBuild();
   const finish=(job,response)=>store.finishBuild(job,response);
   const act=(action,extra)=>store.buildAction({runId:run.id,deskId:task.id,stamp:state().stamp,action,...extra});
-  function record(id){return readRecord(store.db,run.id,id).body;}
+  function record(id){return store.buildRecord(run.id,id).body;}
   async function step(handler,options={}){
     const job=claim();assert.ok(job);
     const execute=async({run})=>{
@@ -46,6 +44,71 @@ async function fixture(t,scope='implement',claudeCommands=true,prompt='초안 �
   return {dir,root,archive,store,run,book,data,task,state,claim,finish,act,step,record};
 }
 function ready(f){f.finish(f.claim(),plan);f.finish(f.claim(),{agree:true});}
+
+test('같은 구현 시도의 응답은 한 번 기록하고 늦게 들어온 다른 결과로 단계를 바꾸지 않는다',async t=>{
+  const f=await fixture(t),job=f.claim();
+  f.finish(job,structuredClone(plan));
+  const next=f.state();
+  const receipts=()=>f.store.buildDetail(f.run.id,f.task.id).records.filter(r=>r.kind==='receipt');
+  assert.equal(next.phase,'checkPlan');
+  assert.equal(receipts().length,1);
+  f.finish(job,structuredClone(plan));
+  assert.equal(receipts().length,1);
+  f.finish(job,{error:'late'});
+  assert.deepEqual(receipts().map(r=>r.disposition),['accepted','late']);
+  assert.deepEqual(f.state(),next);
+  const record=f.store.buildRecord(f.run.id,receipts()[0].id);
+  assert.equal(record.body.attempt.id,job.build.id);
+  assert.throws(()=>f.store.buildRecord('other',receipts()[0].id),/기록을 찾지/);
+});
+
+test('이전 공책의 구현 첨부 목록이 없을 때만 요청의 첨부 순서를 사용한다',async t=>{
+  const {store,run,task,state}=await fixture(t);
+  const {requestEntryId}=state();
+  const files=['a','b'].map(name=>store.upload(task.id,name+'.txt','text/plain',Buffer.from(name)));
+  const attach=store.db.prepare('UPDATE attachments SET entryId=?,position=? WHERE id=?');
+  files.forEach((file,index)=>attach.run(requestEntryId,1-index,file.id));
+  assert.deepEqual(store.buildAttachmentIds(run.id),[]);
+  store.db.prepare("UPDATE buildRuns SET state=json_remove(state,'$.attachmentIds') WHERE runId=?").run(run.id);
+  assert.deepEqual(store.buildAttachmentIds(run.id),[files[1].id,files[0].id]);
+});
+
+test('구현 합의는 관련 문서를 계획 범위에 넣고 구현과 고정 판본 검토까지 안내한다',async t=>{
+  const f=await fixture(t);
+  await writeFile(path.join(f.root,'guide.md'),'old guide\n');
+  const paths=['draft.txt','guide.md'];
+  await f.step((tool,run)=>{
+    assert.match(run.buildPrompt,/갱신할 문서를 해당 단위의 editPaths에 포함/);
+    assert.match(run.buildPrompt,/일치를 확인할 기준과 필요한 criteria.inputs/);
+    return {units:[{...plan.units[0],editPaths:paths,criteria:[criterion,
+      {...criterion,id:'C2',expect:'안내가 초안과 일치한다',inputs:paths}]}]};
+  });
+  await f.step((tool,run)=>{
+    assert.match(run.buildPrompt,/관련 문서가 editPaths에 포함/);
+    return {agree:true};
+  });
+  await f.step(async(tool,run)=>{
+    assert.match(run.buildPrompt,/합의된 편집 범위에서 코드와 관련 문서를 함께 갱신/);
+    for(const file of paths){
+      const {hash}=await tool('read',{path:file});
+      await tool('edit',{path:file,before:hash,text:'existing and updated\n'});
+    }
+    return {report:'초안과 안내를 함께 수정'};
+  });
+  assert.equal(f.state().phase,'review',f.state().message);
+  const submitted=f.record(f.state().version);
+  assert.deepEqual(submitted.editPaths,paths);
+  assert.deepEqual(submitted.outsidePaths,[]);
+  await f.step(async(tool,run)=>{
+    assert.match(run.buildPrompt,/검토 범위에서 고정 판본의 코드와 관련 문서가 일치/);
+    const result=await approve(tool);
+    const doc=await tool('inspect',{path:'guide.md',criterion:'C2',line:1});
+    assert.equal(doc.lines.join(' '),result.checks[0].observation);
+    result.checks.push({proof:doc.proof,observation:doc.lines.join(' ')});
+    return result;
+  });
+  assert.equal(f.state().phase,'done',f.state().message);
+});
 
 test('편집 범위는 계획 스키마에 독립적으로 등록하고 이전 계획과 미지정 표기를 읽는다',()=>{
   const schema=buildOutput('plan').properties.payload.anyOf[0].properties.units.items;
@@ -94,7 +157,7 @@ test('제출·완료의 편집 범위는 되돌림과 외부 편집을 제외하
   const {f,dbPath,id,extra,overlap}=await scopedVersion(t);
   const state=f.store.snapshot({deskId:f.task.id}),approval=state.builds[0].approved[0];
   assert.deepEqual(approval.outsidePaths,[extra]);assert.deepEqual(approval.uncertainPaths,[overlap]);
-  const summary=summarySource(f.store.db,f.run.id).units[0];
+  const summary=f.store.background.summarySource(f.run.id).units[0];
   assert.deepEqual(summary.outsidePaths,[extra]);assert.deepEqual(summary.uncertainPaths,[overlap]);
   const report=state.entries.find(e=>e.id===state.runs.find(r=>r.id===f.run.id).resultEntryId).text;
   assert.match(report,/편집 범위 밖 변경 · extra\.txt/);assert.match(report,/편집 주체 확인 필요 · overlap\.txt/);
@@ -290,6 +353,34 @@ test('계획을 두 번 제출해도 필수 기준이 빠지면 브라우저에�
   }finally{await browser?.close();await app.close();}
 });
 
+test('목표 공책의 기본 초안으로 구현 합의를 시작하면 양쪽에 같은 상위 목표를 전달한다',async t=>{
+  const f=await fixture(t,'plan');
+  f.act('cancel');
+  const parent=f.store.createTask({projectId:f.task.projectId,name:'보상 점검',goal:'공책의 기본 목표'});
+  const text='우편 전체 수령 — HasMore 반환 조건을 확인한다';
+  const seed=f.store.submit({deskId:parent.id,provider:'codex',purpose:'chat',prompt:'목표를 추가해 주세요.',requestId:crypto.randomUUID()});
+  assert.equal(f.store.claim().id,seed.id);
+  f.store.finish(seed.id,{text:'보상 목표를 추가했어요.',addedTaskGoals:[text]});
+  const goal=f.store.snapshot().tasks.find(task=>task.id===parent.id).goalItems.find(goal=>goal.text===text);
+  const child=f.store.createGoalNotebook({deskId:parent.id,goalId:goal.id});
+  f.store.setTaskGoalDone({deskId:child.id,goalId:goal.id,done:true});
+  assert.equal(child.goal,'');
+  const prompt=notebookReferenceInput({label:parent.name,deskId:parent.id})+'\n\n이 목표를 진행해 주세요';
+  const started=f.store.startBuild({...f.data,deskId:child.id,revision:child.revision,prompt,requestId:crypto.randomUUID()},providers);
+  for(const [stage,response] of [['plan',plan],['checkPlan',{agree:true}]]){
+    await f.step(async (_tool,run)=>{
+      assert.equal(run.id,started.id);
+      assert.equal(run.build.stage,stage);
+      const context=JSON.parse(run.buildPrompt.split('\n').at(-1));
+      assert.match(context.request,/이 목표를 진행해 주세요/);
+      assert.match(context.notebookReferences,/공책의 기본 목표/);
+      assert.deepEqual(context.parentGoal,{id:goal.id,text,done:true});
+      return response;
+    });
+    if(stage==='plan') f.store.setTaskGoalDone({deskId:child.id,goalId:goal.id,done:false});
+  }
+});
+
 test('구현 합의 좌석은 현재 프로젝트 참고 폴더를 필요할 때 읽는다',async t=>{
   const f=await fixture(t,'plan'),folder=path.join(f.dir,'specs');
   await mkdir(folder);
@@ -383,7 +474,7 @@ test('합의 요약은 첫 지시와 추가 지시에서 당시 파일 이름과
   const f=await fixture(t,'plan',true,prompt);
   const extra='추가 '+fileMentionInput({...ref,path:'docs/수정안.md'});
   f.act('instruct',{requestId:crypto.randomUUID(),text:extra});
-  const source=summarySource(f.store.db,f.run.id);
+  const source=f.store.background.summarySource(f.run.id);
   assert.equal(source.request,'검토 @기획 문서 · docs/원안.md');
   assert.equal(source.flow.find(e=>e.stage==='instruct').note,'추가 @기획 문서 · docs/수정안.md');
   assert.doesNotMatch(JSON.stringify(source),/@\[|archived-reference/);
@@ -549,10 +640,11 @@ test('완료 이력은 확인이 필요한 원인과 같은 판본에서 통과�
   const s=f.state();
   Object.assign(s,{phase:'done',units:[{title:'확인 결과',criteria}],unit:1,approved:[{
     unit:0,number:1,version:'V1',input:'E1',writer:'codex',reviewer:'deferred',causes:['environment','criterion'],
-    checks:criteria.map((c,i)=>({...c,provider:'claude',pass:i===2,cause:['environment','criterion'][i]}))
+    checks:criteria.map((c,i)=>({...c,provider:'claude',pass:i===2,cause:['environment','criterion'][i],
+      ...(i!==1?{method:'command'}:{}),...(i===2?{tests:{kind:'node',passed:4,failed:0,skipped:0,outcome:'passed'}}:{})}))
   }]});
   f.store.db.prepare('UPDATE buildRuns SET state=? WHERE runId=?').run(JSON.stringify(s),f.run.id);
-  const source=summarySource(f.store.db,f.run.id).units[0];
+  const source=f.store.background.summarySource(f.run.id).units[0];
   assert.equal(source.acceptedBy,undefined);
   assert.deepEqual(source.deferredCauses,['environment','criterion']);
   const app=await startDesks({port:0,dbPath:path.join(f.dir,'test.db'),probe:async()=>providers,usage:async()=>null});
@@ -561,6 +653,18 @@ test('완료 이력은 확인이 필요한 원인과 같은 판본에서 통과�
     browser=await chromium.launch({executablePath:process.env.DESKS_BROWSER});
     const page=await browser.newPage();page.setDefaultTimeout(5000);
     await page.goto(app.url+'/#'+f.task.id);
+    // The card head counts what the records left open before the AI summary.
+    const facts=page.locator('.build-facts');
+    await page.locator('.build-summary header').getByText('완료 · 검증 보류 1건',{exact:true}).waitFor();
+    await facts.getByText('검증 1/3 통과',{exact:true}).waitFor();
+    await facts.getByText('테스트 4건 통과',{exact:true}).waitFor();
+    await facts.getByText('적용 위치 · 프로젝트 기본 폴더',{exact:true}).waitFor();
+    // Only the failed command check offers a re-run; the passed one and the inspect check do not.
+    const lines=facts.locator('li');
+    assert.equal(await lines.count(),2);
+    await lines.filter({hasText:'C1'}).getByText('실패',{exact:true}).waitFor();
+    assert.equal(await lines.filter({hasText:'C1'}).getByRole('button',{name:'이 기준 다시 실행'}).count(),1);
+    assert.equal(await lines.filter({hasText:'C3'}).getByRole('button').count(),0);
     const history=page.locator('.build-history');
     await history.locator('summary').first().click();
     await history.getByText('검증을 보류한 구현 항목이 1개 있어요.').waitFor();
@@ -799,10 +903,10 @@ for(const replacement of ['C2','C1',null]){
     assert.equal(f.store.buildDetail(f.run.id,f.task.id).records.filter(r=>r.kind==='issueTransition').length,1);
   });
 }
-test('HTTP로 추가 지시 직후 실행을 중단하면 다음 좌석 호출이 없다',{skip:process.platform!=='win32'||process.env.DESKS_BUILD_COMMAND!=='1',timeout:30000},async t=>{
+async function cancelImmediatelyAfterInstruction(t,runBuild) {
   const {startDesks}=await import('./fixtures/korean-desks.mjs'),{setTimeout:delay}=await import('node:timers/promises');
   const f=await fixture(t),started=Promise.withResolvers(),calls=[];
-  const app=await startDesks({port:0,dbPath:path.join(f.dir,'http.db'),probe:async()=>providers,usage:async()=>null,
+  const app=await startDesks({runBuild,port:0,dbPath:path.join(f.dir,'http.db'),probe:async()=>providers,usage:async()=>null,
     execute:async({run,signal})=>{
       calls.push(run.build.stage);started.resolve();
       await new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(new Error('중단')),{once:true}));
@@ -824,7 +928,17 @@ test('HTTP로 추가 지시 직후 실행을 중단하면 다음 좌석 호출�
     for(let i=0;i<100&&status!=='cancelled';i++){await delay(20);status=(await state()).runs.find(r=>r.id===run.id).status;}
     assert.equal(status,'cancelled');assert.deepEqual(calls,['plan']);
   }finally{await app.close();}
+}
+
+test('모의 환경에서 추가 지시 직후 HTTP 취소는 다음 구현 시도를 막는다',{timeout:30000},async t=>{
+  let checks=0;
+  await cancelImmediatelyAfterInstruction(t,options=>executeBuild({...options,verifyBoundary:async()=>{checks++;}}));
+  assert.equal(checks,1);
 });
+
+test('HTTP로 추가 지시 직후 실행을 중단하면 다음 좌석 호출이 없다',{
+  skip:process.platform!=='win32'||process.env.DESKS_BUILD_COMMAND!=='1',timeout:30000,
+},t=>cancelImmediatelyAfterInstruction(t));
 test('계획 질문에서는 역할 변경을 거절하고 시작 환경 제한을 계획에서 알린다',async t=>{
   const f=await fixture(t);f.finish(f.claim(),{question:{text:'어느 화면인가요?'}});
   assert.throws(()=>f.act('assign'),/현재 단계/);f.act('retry',{text:'입력 화면'});
@@ -939,7 +1053,7 @@ test('사용자 직접 확인 창에서 실패를 제출하면 재개된 검토�
   f.finish(f.claim(),{question:{text:'기기에서 눌러 보셨나요?'}});
   const received=[];
   const app=await startDesks({port:0,dbPath,probe:async()=>providers,usage:async()=>null,execute:async({run})=>{
-    received.push(JSON.parse(run.buildPrompt.split('\n').at(-1)).userChecks);
+    received.push(JSON.parse(run.buildPrompt.split('\n').at(-1)));
     return {text:'검토 완료',payload:{verdict:'approve',checks:[],closed:[]}};
   }});
   try{
@@ -960,7 +1074,11 @@ test('사용자 직접 확인 창에서 실패를 제출하면 재개된 검토�
       assert.ok((await sent).ok());
       await page.getByText(/C1 직접 확인 결과가 실패예요/).first().waitFor();
       assert.equal(f.state().phase,'blocked');assert.equal(f.state().approved.length,0);
-      assert.deepEqual(received.map(checks=>checks.map(c=>[c.criterion,c.pass,c.observation])),[[['C1',false,'누르면 멈춰요']]]);
+      assert.equal(received.length,2);
+      assert.equal(received[0].reviewValidation,undefined);
+      assert.deepEqual(received[1].reviewValidation.problems.map(p=>p.criterion),['C1']);
+      for(const {userChecks} of received)
+        assert.deepEqual(userChecks.map(c=>[c.criterion,c.pass,c.observation]),[['C1',false,'누르면 멈춰요']]);
     }finally{await browser.close();}
   }finally{await app.close();}
 });
@@ -1121,7 +1239,7 @@ test('재검토는 직전 판본과 달라진 파일 및 열린 지적으로 범
   assert.equal(firstSuggestion.criterion,'C2');assert.equal(firstSuggestion.location,side);
   const snap=f.store.snapshot({deskId:f.task.id}),resultId=snap.runs.find(r=>r.id===f.run.id).resultEntryId;
   assert.match(f.store.getEntry(resultId).text,/재검토 범위 밖 제안[\s\S]*side\.txt/);
-  assert.equal(summarySource(f.store.db,f.run.id).followUps.filter(f=>f.kind==='outsideScope').length,2);
+  assert.equal(f.store.background.summarySource(f.run.id).followUps.filter(f=>f.kind==='outsideScope').length,2);
   f.act('confirmFollowUps',{text:JSON.stringify([firstSuggestion.id])});
   const child=f.store.startBuild({...f.data,revision:snap.tasks[0].revision,requestId:crypto.randomUUID(),refId:resultId,followUpIds:[secondSuggestion.id]},providers);
   const selected=f.store.buildState(child.id).followUpScope.items;
@@ -1241,8 +1359,19 @@ test('브라우저에서 입력창으로 시작하고 질문에 답한 뒤 계�
   const {startDesks}=await import('./fixtures/korean-desks.mjs');
   const root=await mkdtemp(path.join(tmpdir(),'desks-build-ui-')),folder=path.join(root,'project');
   await mkdir(folder);await git(folder,['init','-q']);await writeFile(path.join(folder,'draft.txt'),'existing');
-  const deliveries=[];
+  const deliveries=[],boundaries=[];
   const app=await startDesks({port:0,dbPath:path.join(root,'test.db'),probe:async()=>providers,usage:async()=>null,
+    // The UI case owns a synthetic project. Exercise the real build runner
+    // without invoking the machine's Codex sandbox for its write checks.
+    runBuild:options=>executeBuild({...options,
+      verifyBoundary:async(copy,source)=>{
+        assert.equal(path.relative(folder,source),'');
+        assert.equal(path.relative(path.join(root,'test.db.builds'),path.dirname(copy)),'');
+        assert.ok((await stat(copy)).isDirectory());
+        boundaries.push(options.run.build.stage);
+      },
+      runCommand:()=>assert.fail('화면 검사는 외부 명령을 실행하지 않아요.'),
+    }),
     summarize:async()=>({title:'초안 복원을 완료했어요.',overview:'초안을 복원했어요.',checks:['Codex가 복원하고 Claude가 확인했어요.'],remaining:[]}),
     execute:async({run,files})=>{
       deliveries.push({stage:run.build.stage,names:files.map(f=>f.name)});
@@ -1279,7 +1408,7 @@ test('브라우저에서 입력창으로 시작하고 질문에 답한 뒤 계�
   await page.setViewportSize({width:390,height:740});
   await picker.focus();await page.keyboard.press('Enter');await choices.waitFor();
   for(const [name,items] of [
-    ['방향 정하기',['방향 비교']],
+    ['방향 정하기',['방향 비교','가리고 고르기']],
     ['설계·구현하기',['설계 합의','구현 합의']],
     ['리뷰받기',['독립 리뷰','합의 리뷰']],
   ]){
@@ -1326,6 +1455,7 @@ test('브라우저에서 입력창으로 시작하고 질문에 답한 뒤 계�
     await page.getByRole('heading',{name:'v1 검토 근거'}).waitFor();await page.locator('#dialogContent summary').filter({hasText:'C1'}).click();
     await page.getByRole('button',{name:'C1 확인 기록'}).click();
     await page.getByText(/draft\.txt · 1행/).waitFor();assert.deepEqual(errors,[]);
+    assert.ok(boundaries.includes('plan') && boundaries.includes('implement'));
     assert.deepEqual(deliveries.map(d=>d.stage),['plan','plan','plan','checkPlan','implement','review']);
     for(const d of deliveries)assert.deepEqual(d.names,['brief.txt']);
   }
@@ -1458,7 +1588,7 @@ async function sameTitleFollowUps(t){
   assert.equal(items[0].title,items[1].title);assert.notEqual(items[0].id,items[1].id);
   const report=f.store.snapshot({deskId:f.task.id}).entries.find(e=>e.runId===f.run.id&&e.kind==='result').text;
   assert.match(report,/단위 1 · 제출 v1 · 같은 단위/);assert.match(report,/단위 2 · 제출 v1 · 같은 단위/);
-  assert.deepEqual(summarySource(f.store.db,f.run.id).followUps.map(i=>[i.unit,i.version]),[[1,1],[2,1]]);
+  assert.deepEqual(f.store.background.summarySource(f.run.id).followUps.map(i=>[i.unit,i.version]),[[1,1],[2,1]]);
   return f;
 }
 test('같은 제목의 확인 항목은 ID로 구분하고 이전 저장본도 선택한 근거만 확정한다',async t=>{
@@ -1525,7 +1655,10 @@ test('Chrome의 최신 중단 카드에서 남은 확인 항목을 선택해 한
     await card.getByRole('heading',{name:'확인 필요 1건'}).waitFor();
     await card.getByRole('button',{name:'항목별로 정하기'}).click();
     const dialog=page.getByRole('dialog');await dialog.getByLabel('고쳐서 이어가기').check();
+    const request=page.waitForRequest(r=>r.url().endsWith('/api/startBuild'));
     await dialog.getByRole('button',{name:'정리하기',exact:true}).click();
+    const {prompt}=(await request).postDataJSON();
+    assert.equal(prompt.split('\n\n')[0],'아래에서 선택한 항목을 이어서 처리해 주세요. 각 항목의 변경 내용과 검증 결과를 남겨 주세요.');
     await card.getByRole('heading',{name:'확인 필요 항목을 모두 정리했어요'}).waitFor();
     const runs=f.store.snapshot({deskId:f.task.id}).runs;assert.equal(runs.length,3);
     const scope=f.store.buildState(runs.at(-1).id).followUpScope;
@@ -1733,7 +1866,11 @@ test('Chrome에서 기준을 고쳐 이어가면 새 실행 카드에 적용된 
     await page.getByRole('button',{name:'기준 고쳐서 이어가기',exact:true}).click();
     const dialog=page.getByRole('dialog'),field=dialog.getByLabel('새 기준 문구');
     assert.equal(await field.inputValue(),criterion.expect);await field.fill(after);
+    const accepted=page.waitForResponse(r=>r.url().endsWith('/api/startBuild'));
     await dialog.getByRole('button',{name:'고쳐서 이어가기',exact:true}).click();
+    const response=await accepted;
+    assert.ok(response.ok(),await response.text());
+    assert.equal(response.request().postDataJSON().prompt,`「C1」의 새 기준인 ‘${after}’을 적용해 주세요. 현재 구현이 새 기준을 충족하는지 확인하고, 필요한 변경과 검증 결과를 남겨 주세요.`);
     const change=page.locator('.build-criterion-change').filter({hasText:'반영된 기준 문구'});
     await change.waitFor();assert.match(await change.textContent(),/단위 1 · C1/);assert.ok((await change.textContent()).includes(criterion.expect+' → '+after));
   }finally{await browser?.close();await app.close();}
@@ -1855,7 +1992,10 @@ test('등록된 dotnet 테스트의 NuGet 취약성 조회만 실패하면 환�
       const e=await tool('check',{criterion:'C1'});
       assert.equal(e.pass,false);assert.equal(e.environmentError,mixed?undefined:ko);
       return {verdict:'revise',findings:[{...revise.findings[0],cause:'environment',proof:e.proof,actual:ko}]};
-    },{runCommand:async(folder,executed)=>{assert.deepEqual(executed,argv);return {exitCode:1,stdout:korean,stderr:mixed?'error CS1002: ; expected':''};}});
+    },{runCommand:async(folder,executed)=>{
+      // Desks adds a trx logger in front of the registered arguments to count the tests that ran.
+      assert.deepEqual([...executed.slice(0,2),...executed.slice(6)],argv);assert.equal(executed[3],'trx;LogFilePrefix=desks');
+      return {exitCode:1,stdout:korean,stderr:mixed?'error CS1002: ; expected':''};}});
     const s=f.state();
     if(mixed){assert.equal(s.phase,'review');assert.equal(s.approved.length,0);}
     else {assert.equal(s.followUps[0].kind,'environment');assert.equal(s.approved[0].checks[0].pass,null);assert.equal(f.record(s.followUps[0].proofRecord).pass,false);}
@@ -1917,8 +2057,58 @@ test('세 번째 검토에도 남은 지적은 미합의 기록에 기준·내�
   assert.ok(item.issues.length&&item.issues.every(i=>i.criterion==='C1'&&i.actual==='비어 있음'&&i.cause==='work'));
   assert.match(item.detail,/C1 \[코드 결함\]: 비어 있음/);assert.match(item.detail,/남은 조치/);
 });
+test('등록한 테스트 명령이 0건을 실행하면 종료 코드 0이어도 통과로 기록하지 않는다',async t=>{
+  for(const [counts,outcome] of [[{passed:0,failed:0,skipped:0},'zero'],[{passed:0,failed:0,skipped:2},'skipped'],[null,'unknown'],[{passed:3,failed:0,skipped:0},'passed']]){
+    const f=await fixture(t),c={...criterion,method:'command',argv:['node','--test','--test-name-pattern','정산']};
+    f.finish(f.claim(),{units:[{title:'명령 확인',criteria:[c]}]});f.finish(f.claim(),{agree:true});
+    await submit(f,'새 초안');
+    const runCommand=async(cwd,argv)=>{
+      const file=argv.find(a=>a.startsWith('--test-reporter-destination=')&&!a.endsWith('=stdout')).split('=').slice(1).join('=');
+      if(counts)await writeFile(file,JSON.stringify(counts)+'\n');
+      assert.deepEqual(argv.slice(5),c.argv.slice(1));
+      return {exitCode:0,stdout:'# pass 1',stderr:''};
+    };
+    await f.step(async tool=>{
+      const e=await tool('check',{criterion:'C1'});
+      // Without a record from the counted runner the check stays unconfirmed, never passed.
+      assert.equal(e.pass,outcome==='passed');assert.deepEqual(e.tests,{kind:'node',...(counts||{unknown:true}),outcome});
+      assert.equal(/0건 실행/.test(e.output),outcome==='zero');assert.equal(/통과를 확인할 수 없어요/.test(e.output),outcome==='unknown');
+      return outcome==='passed'?{verdict:'approve',checks:[{proof:e.proof,observation:'통과'}],closed:[]}:{verdict:'revise',findings:[{...revise.findings[0],proof:e.proof}]};
+    },{verifyBoundary:async()=>{},runCommand});
+    if(outcome==='passed')assert.deepEqual(f.state().approved[0].checks[0].tests,{kind:'node',...counts,outcome});
+    else assert.equal(f.state().approved.length,0);
+  }
+});
+test('세 번 지적이 남아 미합의로 끝난 단위도 마지막 테스트 결과를 남기고 그 판본으로 기준을 다시 실행한다',async t=>{
+  const f=await fixture(t),c={...criterion,method:'command',argv:['node','--test']};
+  f.finish(f.claim(),{units:[{title:'명령 확인',criteria:[c]}]});f.finish(f.claim(),{agree:true});
+  const counted=(counts,draft)=>async(cwd,argv)=>{
+    const file=argv.find(a=>a.startsWith('--test-reporter-destination=')&&!a.endsWith('=stdout')).split('=').slice(1).join('=');
+    await writeFile(file,JSON.stringify(counts)+'\n');
+    if(draft)assert.equal(await readFile(path.join(cwd,'draft.txt'),'utf8'),draft);
+    return {exitCode:0,stdout:'',stderr:''};
+  };
+  for(let n=1;n<=3;n++){
+    await submit(f,'v'+n);
+    await f.step(async tool=>{
+      const e=await tool('check',{criterion:'C1'});
+      return {verdict:'revise',findings:[{...revise.findings[0],proof:e.proof}]};
+    },{verifyBoundary:async()=>{},runCommand:counted({passed:0,failed:0,skipped:0})});
+  }
+  const s=f.state();
+  assert.equal(s.phase,'done');assert.equal(s.approved[0].reviewer,'held');
+  assert.deepEqual([s.approved[0].checks[0].pass,s.approved[0].checks[0].tests.outcome],[false,'zero']);
+  await assert.rejects(recheckCriterion({store:f.store,runId:f.run.id,unit:0,criterion:'C9',dir:f.archive}),/검증 기준을 찾지 못했어요/);
+  // The re-run uses the reviewed submission, not the project folder.
+  const rerun=await recheckCriterion({store:f.store,runId:f.run.id,unit:0,criterion:'C1',dir:f.archive,verifyBoundary:async()=>{},runCommand:counted({passed:2,failed:0,skipped:0},'v3')});
+  assert.equal(rerun.pass,true);
+  const check=f.state().approved[0].checks[0];
+  assert.deepEqual([check.pass,check.tests.outcome,check.recordId],[true,'passed',rerun.recordId]);
+  assert.equal(f.record(rerun.recordId).role,'recheck');
+});
 test('검증 명령은 실행 사본 안의 쓰기 가능한 임시 폴더를 TEMP로 받는다',async t=>{
-  const f=await fixture(t),c={...criterion,method:'command',argv:['dotnet','test'],inputs:['draft.txt']};
+  // A build command is judged by its exit code, so the mock needs no test record.
+  const f=await fixture(t),c={...criterion,method:'command',argv:['dotnet','build'],inputs:['draft.txt']};
   f.finish(f.claim(),{units:[{title:'명령 확인',criteria:[c]}]});f.finish(f.claim(),{agree:true});
   await submit(f,'새 초안');
   const seen=[];
@@ -1968,26 +2158,24 @@ test('등록 명령을 Windows 격리 사본에서 실행하고 탐색 실행과
 });
 test('서버 프로세스가 종료되면 Windows 작업 개체가 실행기와 자식을 함께 종료한다',{skip:process.platform!=='win32'},async t=>{
   const {spawn}=await import('node:child_process'),{setTimeout:delay}=await import('node:timers/promises');
-  const {retireProcesses}=await import('../process-guard.mjs');
+  const {fileURLToPath}=await import('node:url');
+  const {createInterface}=await import('node:readline');
+  const {service}=await import('./fixtures/native-service.mjs');
+  const retireProcesses=group=>service('process.retire',{group});
   const group=await mkdtemp(path.join(tmpdir(),'desks-owned-test-'));
-  const script=[
-    "import {spawnOwned} from './process-guard.mjs';",
-    "const task=\"const {spawn}=require('node:child_process');const leaf=spawn(process.execPath,['-e','setTimeout(()=>{},30000)'],{stdio:'ignore',windowsHide:true});console.log(JSON.stringify([process.pid,leaf.pid]));setTimeout(()=>{},30000);\";",
-    "const child=spawnOwned(process.execPath,['-e',task],{stdio:'pipe',windowsHide:true},process.argv[1]);",
-    "child.stdout.once('data',b=>process.send(JSON.parse(b.toString())));",
-    "process.on('message',()=>process.exit(0));"
-  ].join('\n');
-  const owner=spawn(process.execPath,['--input-type=module','-e',script,group],{windowsHide:true,stdio:['ignore','ignore','inherit','ipc']});
+  const task="const {spawn}=require('node:child_process');const leaf=spawn(process.execPath,['-e','setTimeout(()=>{},30000)'],{stdio:'ignore',windowsHide:true});console.log(JSON.stringify([process.pid,leaf.pid]));setTimeout(()=>{},30000);";
+  const dll=fileURLToPath(new URL('./backend/bin/Release/net10.0/Desks.Probe.dll',import.meta.url));
+  const owner=spawn('dotnet',[dll,'--owned',group,process.execPath,'-e',task],{windowsHide:true,stdio:['pipe','pipe','inherit']});
   const closed=new Promise(resolve=>owner.once('exit',resolve));
   t.after(async()=>{if(owner.exitCode===null)owner.kill();await closed;await rm(group,{recursive:true,force:true,maxRetries:10,retryDelay:100});});
   const pids=await new Promise((resolve,reject)=>{
     const timer=setTimeout(()=>reject(new Error('프로세스 그룹을 시작하지 못했어요.')),10000);
-    owner.once('message',value=>{clearTimeout(timer);resolve(value);});
+    createInterface({input:owner.stdout}).once('line',value=>{clearTimeout(timer);resolve(JSON.parse(value));});
   });
-  assert.throws(()=>retireProcesses(group),/종료/);
-  owner.send('exit');await closed;
-  for(let i=0;i<100;i++){try{retireProcesses(group);break;}catch{await delay(100);}}
-  retireProcesses(group);
+  await assert.rejects(retireProcesses(group),/종료/);
+  owner.stdin.end('exit\n');await closed;
+  for(let i=0;i<100;i++){try{await retireProcesses(group);break;}catch{await delay(100);}}
+  await retireProcesses(group);
   for(const pid of pids)assert.throws(()=>process.kill(pid,0),{code:'ESRCH'});
 });
 test('채택된 설계에서 작성자와 동의자를 역조회하고 오래된 공책 요청을 거절한다',async t=>{
@@ -2014,7 +2202,7 @@ test('채택된 설계에서 작성자와 동의자를 역조회하고 오래된
   });
 });
 test('시작 기준본의 스테이징·삭제·미추적·큰 파일·비공개 파일을 구분한다',async t=>{
-  const {capture}=await import('../build-files.mjs');
+  const {capture}=await import('./fixtures/build-files.mjs');
   const {unlink}=await import('node:fs/promises');
   const f=await fixture(t),name=path.join(f.root,'draft.txt');
   await git(f.root,['-c','core.autocrlf=false','add','draft.txt']);await writeFile(name,'working\r\n');
@@ -2221,7 +2409,11 @@ test('병합 버튼은 현재 질문의 변경본을 열고 재계획 질문에�
   const {startDesks}=await import('./fixtures/korean-desks.mjs'),{createRequire}=await import('node:module');
   const {chromium}=createRequire(import.meta.url)(process.env.DESKS_PLAYWRIGHT),calls=[];
   const app=await startDesks({port:0,dbPath:path.join(f.dir,'test.db'),probe:async()=>providers,usage:async()=>null,
-    execute:async({run})=>{calls.push(run.build.stage);return {question:{text:'새 계획의 범위는 어디까지인가요?'},text:'계획 질문'};}});
+    execute:async({run})=>{
+      const {declinedQuestion}=JSON.parse(run.buildPrompt.split('\n').at(-1));
+      calls.push([run.build.stage,declinedQuestion?.text]);
+      return {question:{text:'새 계획의 범위는 어디까지인가요?'},text:'계획 질문'};
+    }});
   try{
     const browser=await chromium.launch({executablePath:process.env.DESKS_BROWSER});
     try{
@@ -2234,7 +2426,7 @@ test('병합 버튼은 현재 질문의 변경본을 열고 재계획 질문에�
       await page.reload();await page.getByText('새 계획의 범위는 어디까지인가요?',{exact:true}).first().waitFor();
       assert.equal(await button.count(),0);
       assert.equal((await post(old,'merge')).ok,false);assert.equal((await post(f.state().stamp,'merge')).ok,false);
-      assert.deepEqual(calls,['plan']);
+      assert.deepEqual(calls,[['plan',undefined],['plan','새 계획의 범위는 어디까지인가요?']]);
     }finally{await browser.close();}
   }finally{await app.close();}
 });
@@ -2341,7 +2533,7 @@ test('계획 재시도에는 차단 이유와 새 답변만 보내고 세션 복
   });
 });
 test('Windows 제한 점검은 하위 쓰기 폴더와 정션을 발견하면 시작을 보류한다',{skip:process.platform!=='win32'||process.env.DESKS_BUILD_COMMAND!=='1'},async t=>{
-  const {checkWriteBoundary}=await import('../build-sandbox.mjs');
+  const {checkWriteBoundary}=await import('./fixtures/build-sandbox.mjs');
   const {symlink}=await import('node:fs/promises');
   const f=await fixture(t),scratch=path.join(f.dir,'runner'),nested=path.join(f.root,'child');
   await mkdir(scratch);await mkdir(nested);
@@ -2351,4 +2543,3 @@ test('Windows 제한 점검은 하위 쓰기 폴더와 정션을 발견하면 �
   await assert.rejects(checkWriteBoundary(scratch,[f.root]),/linked path/);
   assert.equal(await readFile(path.join(f.root,'draft.txt'),'utf8'),'existing\r\n');
 });
-

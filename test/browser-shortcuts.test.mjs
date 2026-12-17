@@ -4,7 +4,7 @@ import {mkdtemp, rm} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {Store} from '../store.mjs';
+import {Store} from './fixtures/store.mjs';
 import {startDesks} from './fixtures/korean-desks.mjs';
 
 const browserOnly={skip:!process.env.DESKS_PLAYWRIGHT, timeout:45000};

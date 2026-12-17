@@ -1,0 +1,34 @@
+[
+  {
+    "scenario": "앞에 새 줄이 생겨도 사용자가 지운 B를 복원하지 않는다",
+    "base": "A\nB\nC\n",
+    "external": "A\nC\n",
+    "current": "X\nA\nC\n",
+    "proposal": "X\nA\nB\nC\n",
+    "allow": false
+  },
+  {
+    "scenario": "삭제한 자리에서 떨어진 줄은 수정할 수 있다",
+    "base": "A\nB\nC\n",
+    "external": "A\nC\n",
+    "current": "X\nA\nC\n",
+    "proposal": "x\nA\nC\n",
+    "allow": true
+  },
+  {
+    "scenario": "사용자 삽입 앞의 원본 줄을 지워도 삽입을 보호한다",
+    "base": "a\nb\n",
+    "external": "a\nb\nu\n",
+    "current": "b\nu\n",
+    "proposal": "b\n",
+    "allow": false
+  },
+  {
+    "scenario": "삭제한 경계에 다른 줄을 넣어도 복원이 허용되지 않는다",
+    "base": "a\nb\nc\n",
+    "external": "a\nc\n",
+    "current": "a\n1\n2\nc\n",
+    "proposal": "a\n1\nb\n2\nc\n",
+    "allow": false
+  }
+]

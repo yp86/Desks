@@ -14,8 +14,12 @@ const windowsTools=process.platform==='win32' && process.env.LOCALAPPDATA &&
   path.join(process.env.LOCALAPPDATA,'Temp','desks-browser-tools','node_modules','playwright');
 const playwrightModule=process.env.DESKS_PLAYWRIGHT || (windowsTools && existsSync(windowsTools) && windowsTools);
 const browserTest={skip:!playwrightModule,timeout:55000};
-async function setup(t,{empty=false,manual=false,execute}={}){
+async function setup(t,{empty=false,manual=false,comments=false,execute}={}){
   const fixture=requestFixture();
+  if(comments){
+    fixture.connector.requiresRequestComment=true;
+    fixture.connector.downloadAttachment=async()=>({ok:false,code:'forbidden'});
+  }
   if(empty)fixture.move('inbox-other');
   if(manual){
     // The source is listed but its first detail read fails. Manual acceptance can retry it.
@@ -90,7 +94,7 @@ async function setup(t,{empty=false,manual=false,execute}={}){
   return {fixture,repo,project,post,click,list,dlg,navTask,accept,relaunch,get page(){return page;}};
 }
 test('자동 접수 공책은 분석 성공 시 대기에 표시되고 요청 탭에 중복되지 않는다',browserTest,async t=>{
-  const {fixture,repo,project,post,page,click,list,dlg}=await setup(t,{empty:true,
+  const {fixture,repo,project,post,page,click,list,dlg}=await setup(t,{empty:true,comments:true,
     execute:async ({run})=>{
       if(run.requestIntake.title==='분석에 실패한 요청')throw new Error('시험용 분석 오류');
       return {status:'completed',text:'요청 분석 결과'};
@@ -110,6 +114,7 @@ test('자동 접수 공책은 분석 성공 시 대기에 표시되고 요청 �
   await dlg().locator('#dismiss').click();
 
   const other=await post('createProject',{name:'다른 프로젝트',folder:repo.folder});
+  fixture.detail.replies.push({body:'다른 프로젝트의 댓글'});
   await post('configureRequests',{projectId:other.id,connectionId:'demo',scopeId:fixture.source.scopeId,inboxId:'inbox-other',statusFieldId:'progress'});
   const otherState=await post('refreshRequests',{projectId:other.id});
   const otherId=otherState.requests[0].taskId;
@@ -118,7 +123,7 @@ test('자동 접수 공책은 분석 성공 시 대기에 표시되고 요청 �
   const nav=page.locator(`[data-nav-project="${project.id}"]`);
   await nav.locator(`[data-id="${regular.id}"]`).click();
   await page.waitForURL('**/#'+regular.id);
-  fixture.connector.requiresRequestComment=true;
+  fixture.detail.replies.length=0;
   fixture.move('inbox-demo');
   const group=nav.locator('.nav-group.wait');
   const title=group.getByText(fixture.detail.title,{exact:true});
@@ -157,7 +162,7 @@ test('자동 접수 공책은 분석 성공 시 대기에 표시되고 요청 �
 
 test('댓글 첨부 다운로드에 실패하면 접수를 기다리고 성공하면 공책과 첫 분석에 연결한다',browserTest,async t=>{
   const received=[];
-  const {fixture,project,post,page,click,list,dlg,navTask}=await setup(t,{empty:true,execute:async ({files})=>{
+  const {fixture,project,post,page,click,list,dlg,navTask}=await setup(t,{empty:true,comments:true,execute:async ({files})=>{
     received.push(files);
     return {status:'completed',text:'첨부 분석 결과'};
   }});
@@ -165,7 +170,6 @@ test('댓글 첨부 다운로드에 실패하면 접수를 기다리고 성공�
   const csv=Buffer.from('uid,shopId\n1,2\n');
   const attachments=[{id:'png',name:'화면.png',size:png.length},{id:'csv',name:'운영툴.csv',size:csv.length}];
   let unavailable=true;
-  fixture.connector.requiresRequestComment=true;
   fixture.detail.replies.push({body:'파일을 확인해 주세요.',attachments});
   fixture.move('inbox-demo');
   fixture.connector.downloadAttachment=async ({id})=>id==='csv' && unavailable

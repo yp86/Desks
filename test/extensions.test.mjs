@@ -5,7 +5,10 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {createRequire} from 'node:module';
 import {startDesks} from './fixtures/korean-desks.mjs';
-import {readInventory,readSkillSuggestions} from '../extension-inventory.mjs';
+import {service} from './fixtures/native-service.mjs';
+const lookup=find=>({find:async({provider,language})=>({value:await find(provider,language)})});
+const readInventory=(folder,find,language)=>service('inventory',{folder,language},lookup(find));
+const readSkillSuggestions=(provider,folder,find,language)=>service('suggest',{provider,folder,language},lookup(find));
 
 async function fixture(t,readGroups) {
   const folder=await realpath(await mkdtemp(path.join(tmpdir(),'desks-extensions-')));
@@ -375,5 +378,8 @@ test('열린 두 창은 선택한 환경의 저장 결과를 공유하고 CLI는
   await observer.getByLabel('조회된 설치 항목').selectOption('design');
   await editor.getByRole('button',{name:'목록에서 제거'}).click();
   await observed.getByText('등록한 필요 항목이 없어요.').waitFor();
-  assert.deepEqual(app.checks,[path.dirname(process.execPath),app.folder]);
+  const [runtime]=app.checks;
+  assert.deepEqual(app.checks,[runtime,app.folder]);
+  assert.equal(path.basename(path.dirname(runtime)),'Microsoft.NETCore.App');
+  await realpath(path.join(runtime,'System.Private.CoreLib.dll'));
 });

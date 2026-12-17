@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createComposerDrafts} from '../public/composer-draft.js';
+import {createComposerDrafts} from '../generated/screen/composer-draft.js';
 
 test('기존 초안을 복원하고 새 수신자 확인과 업로드된 첨부만 저장한다',()=>{
   const rows=new Map([['desks.draft.a',JSON.stringify({text:'원래 지시',owner:'codex',revision:1})]]);

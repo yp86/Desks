@@ -4,10 +4,27 @@
   "license": "MIT",
   "version": "0.1.0",
   "type": "module",
-  "engines": { "node": ">=22.17.0" },
+  "engines": {
+    "node": ">=22.17.0"
+  },
   "scripts": {
-    "start": "node server.mjs --desktop",
-    "serve": "node server.mjs",
-    "test": "node --test test/*.test.mjs"
+    "start": "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File desktop/Restart-Desks.ps1",
+    "serve": "dotnet run --project features/api/backend/Desks.Server.csproj --configuration Release --no-launch-profile --",
+    "build:ts": "tsc -p tsconfig.json",
+    "build:backend": "dotnet build test/backend/Desks.Probe.csproj -c Release --nologo",
+    "pretest": "npm run build:backend",
+    "inspect": "node tools/features.mjs inspect",
+    "focus": "node tools/features.mjs focus",
+    "impact": "node tools/features.mjs impact",
+    "check:architecture": "node tools/features.mjs check",
+    "contracts": "node tools/contracts.mjs",
+    "verify": "node tools/features.mjs verify",
+    "verify:browser": "node tools/features.mjs verify --browser",
+    "bench:snapshots": "node tools/benchmark-snapshots.mjs",
+    "test": "node --test --test-concurrency=3 test/*.test.mjs features/*/*.test.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "typescript": "5.9.3"
   }
 }

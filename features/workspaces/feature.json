@@ -1,0 +1,82 @@
+{
+  "summary": "검증한 커밋과 폴더 점유를 추적하고 충돌·종료 직후의 Git 상태를 다시 확인해요.",
+  "dependsOn": ["files", "execution", "protocol", "language", "notebook"],
+  "adapters": [],
+  "tasks": {
+    "checks": {
+      "title": "검증 명령과 인수",
+      "at": ["backend/MergeTemplate.cs", "public static JObject Prepare("],
+      "caller": ["features/workspaces/backend/CheckCopy.cs", "MergeTemplate.Prepare("],
+      "example": ["workspaces.test.mjs", "검증 대상은 고정된"],
+      "rule": "고정한 커밋의 일반 파일과 사용자가 고른 이름만 전달해요. 미실행·생략은 통과로 인정하지 않아요."
+    },
+    "approval": {
+      "title": "검증 승인 만료",
+      "at": ["backend/MergeRecovery.cs", "internal static JObject? Invalidation("],
+      "caller": ["features/workspaces/backend/MergeRecovery.cs", "if (Invalidation(s,"],
+      "example": ["workspaces.test.mjs", "커밋이 같아도 체크아웃"],
+      "rule": "체크아웃·커밋·편집 상태와 테스트 실행 근거를 모두 확인해요."
+    },
+    "recover": {
+      "title": "충돌과 점유 복구",
+      "at": ["backend/MergeRecovery.cs", "public async Task Recover("],
+      "caller": ["features/protocol/backend/Server.cs", "pool.Merges.Recover()"],
+      "example": ["workspaces.test.mjs", "충돌 확인 실패와 외부"],
+      "rule": "실행 중인 검증의 종료를 확인하기 전에는 두 폴더를, 충돌 상태가 불분명하면 워크트리를 점유해요."
+    },
+    "register": {
+      "title": "저장소 추가와 해제",
+      "at": ["backend/Registry.cs", "public JObject ReserveRepository("],
+      "example": ["test/repository-store.test.mjs", "저장소별 별명"],
+      "caller": ["features/workspaces/backend/Repositories.cs", "store.ReserveRepository("],
+      "rule": "저장한 요청 번호와 실제 폴더를 대조하고 해제 전 공책의 기록을 보존해요."
+    },
+    "view": {
+      "title": "워크트리 합치기 창",
+      "at": ["worktree-merge.ts", "function bindWorktreeMerge("],
+      "example": ["test/browser-repositories.test.mjs", "합치기 창은 워크트리 행에서만"],
+      "caller": ["features/screen/app.ts", "const mergeView=bindWorktreeMerge("],
+      "rule": "검증 명령의 선택과 취소 뒤에도 원래 입력과 진행 상태를 보존해요."
+    },
+    "locks": {
+      "title": "두 작업 폴더의 점유",
+      "at": ["backend/MergeLedger.cs", "internal void HoldMerge("],
+      "example": ["workspaces.test.mjs", "두 번째 폴더의 점유"],
+      "caller": ["features/workspaces/backend/WorktreeMerges.cs", "store.HoldMerge("],
+      "rule": "같은 연결에서 기존 점유를 양쪽으로 넘겨요. 도중에 실패하면 기존 점유와 보조 공책 허용 상태를 유지해요."
+    }
+  },
+  "regression": {
+    "test/worktree-merge-checks.test.mjs": [
+      "등록 시 인수 경계", "고정 Node 이름 필터도", "선택한 케이스를 고정", "실행기 오류는 미실행", "AI 후보는 고정 커밋의",
+      "AI 추천에서 실행", "Codex와 Claude"
+    ],
+    "test/worktree-merge.integration.test.mjs": [
+      "HTTP merge restores both selection locks",
+      "HTTP merge keeps conflict locks when Git cannot", "HTTP merge recommendation",
+      "HTTP merge blocks live", "HTTP merge blocks active", "HTTP merge keeps selected",
+      "HTTP merge rejects", "HTTP merge recognizes", "HTTP merge restores conflict",
+      "HTTP merge releases", "HTTP merge blocks old", "HTTP merge keeps failed",
+      "HTTP merge permits", "HTTP merge requires", "HTTP merge hands"
+    ],
+    "test/repositories.test.mjs": ["새 worktree는 선택한 커밋에서", "등록 저장이 실패한", "기존 브랜치·체크아웃·worktree", "폴더 충돌과 중복 별명은"],
+    "test/repository-store.test.mjs": ["저장소별 별명", "두 공책의 실제 폴더를", "기존 실행은 기본 폴더를"],
+    "test/repository-routing.test.mjs": ["서버가 만든 worktree의"],
+    "test/worktree-merge-git.test.mjs": [
+      "merge overview", "merged SHA", "conflict sides", "refuses an ignored obstruction", "blocking a staged overlap",
+      "binary conflict", "editable merge", "conflict commit"
+    ],
+    "test/worktree-merge-language.test.mjs": ["merge messages"]
+  },
+  "policies": ["backend/MergeTemplate.cs"],
+  "browser": {
+    "test/browser-repositories.test.mjs": [
+      "합치기 창은 워크트리 행에서만", "정보 수정 저장 후", "저장소 탭에서 worktree를", "연결된 AI가 없으면",
+      "저장소 화면에서 실제", "검증 결과에서 실행", "충돌 창에서 구간을"
+    ]
+  },
+  "optional": {
+    "test/build.test.mjs": ["연결된 worktree에"],
+    "test/worktree-merge-checks.test.mjs": ["로컬 Codex 격리"]
+  }
+}

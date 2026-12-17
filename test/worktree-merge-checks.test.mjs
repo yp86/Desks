@@ -5,9 +5,9 @@ import {tmpdir} from 'node:os';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {mkdtemp,writeFile,rm} from 'node:fs/promises';
-import {git} from '../build-files.mjs';
-import {queryMergeChecks} from '../cli.mjs';
-import {approveChecks,normalizeTemplate,recommendChecks,runChecks} from '../worktree-merge-checks.mjs';
+import {git} from './fixtures/build-files.mjs';
+import {queryMergeChecks} from './fixtures/cli.mjs';
+import {approveChecks,normalizeTemplate,recommendChecks,runChecks} from './fixtures/merge-checks.mjs';
 
 const named={id:'selection',name:'케이스 선택',command:'node --test --test-name-pattern={테스트이름} {파일}'};
 const full={id:'all',name:'테스트',command:'npm test'};

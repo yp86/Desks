@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {codexTurn} from '../codex-turn.mjs';
+import {codexTurn} from './fixtures/cli.mjs';
 
 const threadId='notebook-thread',turnId='current-turn';
 const tokenUsage=(used,limit,turn=turnId,thread=threadId)=>({

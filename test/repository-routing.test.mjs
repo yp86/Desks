@@ -4,8 +4,8 @@ import {mkdtemp,mkdir,readFile,realpath,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {git} from '../build-files.mjs';
-import {notebookPrompt} from '../cli.mjs';
+import {git} from './fixtures/build-files.mjs';
+import {notebookPrompt} from './fixtures/notebook.mjs';
 import {startDesks} from './fixtures/korean-desks.mjs';
 
 test('서버가 만든 worktree의 공책에서 실행·인계·파일 조회를 이어가며 기본 폴더와 동시에 작업한다',async t=>{

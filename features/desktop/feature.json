@@ -1,0 +1,37 @@
+{
+  "summary": "트레이에서 시작한 서버와 공유 서버의 수명을 구분하고 로컬 파일을 열어요.",
+  "dependsOn": ["protocol", "language"],
+  "adapters": [
+    "Desks.cmd",
+    "desktop/DeskSounds.cs",
+    "desktop/DeskTray.cs",
+    "desktop/Desks.csproj",
+    "desktop/DesktopLanguage.cs",
+    "desktop/MiniBar.cs",
+    "desktop/MiniBarStatusArt.cs",
+    "desktop/Program.cs",
+    "desktop/Restart-Desks.ps1"
+  ],
+  "tasks": {
+    "ownership": {
+      "title": "서버 소유권",
+      "at": ["backend/NativeHost.cs", "Task<bool> Shared("],
+      "caller": ["desktop/Program.cs", "ownsServer = line =="],
+      "example": ["desktop.test.mjs", "기존 서버의 프로토콜"],
+      "rule": "일치하는 기존 서버는 SHARED, 직접 시작한 서버는 OWNED예요. 소유한 서버만 부모 종료에 맞춰 닫아요."
+    },
+    "startup": {
+      "title": "초기 실행과 종료",
+      "at": ["backend/NativeHost.cs", "void WatchParent("],
+      "caller": ["features/api/backend/Program.cs", "NativeHost.WatchParent("],
+      "example": ["desktop.test.mjs", "시작이 끝나기 전에 부모가"],
+      "rule": "부모가 사라진 뒤 시작이 완료돼도 소유권을 알리지 않아요."
+    }
+  },
+  "regression": {
+    "test/server.test.mjs": ["CLI 업데이트 확인 중 시작을 취소", "CLI 업데이트 확인에 실패해도", "파일 열기는 프로젝트 파일"]
+  },
+  "browser": {
+    "test/browser.test.mjs": ["미니바에서 응답이 끝난 미완료", "프로젝트 README에서", "공책 파일 링크를 선택한", "공책 WAV 링크는"]
+  }
+}

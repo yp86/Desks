@@ -4,12 +4,94 @@ import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { classifyRun, claudeFastModels, codexCatalog, executeConsensusReviews, executeRun, notebookAttachmentIds, notebookReferenceInputIds, notebookPrompt, summarizeBuild } from '../cli.mjs';
-import {notebookReferenceInput} from '../public/response.js';
-import {notebookMentionsForPrompt,notebookReferenceMaterial} from '../notebook-reference-prompt.mjs';
-import { beginChanges, endChanges, projectReviewChanges, reviewMaterial, unifiedDiff, OMITTED } from '../cli-snapshots.mjs';
+import {disableLocalMcp, disabledLocalMcp, localMcpName} from '../generated/protocol/local.js';
+import {sandboxCommand} from './fixtures/build-sandbox.mjs';
+import { classifyRun, executeConsensusReviews, executeRun, summarizeBuild } from './fixtures/cli.mjs';
+import { notebookAttachmentIds, notebookReferenceInputIds, notebookPrompt } from './fixtures/notebook.mjs';
+import {claudeFastModels,codexCatalog,updateStartupProviders} from './fixtures/providers.mjs';
+import {notebookReferenceInput} from '../generated/notebook/response.js';
+import {notebookMentionsForPrompt,notebookReferenceMaterial} from './fixtures/notebook.mjs';
+import { beginChanges, endChanges, projectReviewChanges, reviewMaterial, unifiedDiff, OMITTED } from './fixtures/snapshots.mjs';
+import { Store } from './fixtures/store.mjs';
 
 const id = 'a0aa0000-1111-2222-3333-444444444444';
+test('시작 시 연결된 npm Codex와 WinGet Claude를 확인하고 업데이트 버전을 검증한다',{skip:process.platform!=='win32'},async()=>{
+  const prefix = 'C:\\Test Tools\\npm';
+  const codex = path.join(prefix,'node_modules','@openai','codex','bin','codex.js');
+  const claude = 'C:\\Test Tools\\WinGet\\Packages\\Anthropic.ClaudeCode_Test\\claude.exe';
+  const latest = '0.173.0';
+  let current = '0.172.0';
+  let newest = latest;
+  let installedVersion = latest;
+  let claudeChecks = 0;
+  let npmUpdates = 0;
+  const settings = {
+    find: async provider => provider === 'codex' ? [process.execPath,codex] : [claude],
+    run: async (file,args) => {
+      if (path.basename(file)==='winget.exe') {
+        assert.deepEqual(args.slice(0,7),['upgrade','--id','Anthropic.ClaudeCode','--exact','--source','winget','--silent']);
+        claudeChecks++;
+        if (claudeChecks===3) throw Object.assign(new Error('Timed out'),{killed:true});
+        throw Object.assign(new Error('No applicable update'),{code:-1978335189});
+      }
+      if (file===claude) {
+        assert.deepEqual(args,['--version']);
+        return {stdout:'2.1.323 (Claude Code)'};
+      }
+      if (args[0]===codex) {
+        assert.deepEqual(args.slice(1),['--version']);
+        return {stdout:'codex-cli '+current};
+      }
+      assert.equal(path.basename(args[0]),'npm-cli.js');
+      if (args[1]==='view') {
+        assert.deepEqual(args.slice(2,5),['@openai/codex@latest','version','--json']);
+        return {stdout:JSON.stringify(newest)};
+      }
+      assert.deepEqual(args.slice(1,6),['install','--global','--prefix',prefix,'@openai/codex@'+newest]);
+      npmUpdates++;
+      current=installedVersion;
+      return {stdout:''};
+    }
+  };
+  assert.deepEqual(await updateStartupProviders(settings),[]);
+  assert.deepEqual(await updateStartupProviders(settings),[]);
+  assert.equal(npmUpdates,1);
+  newest='0.174.0';
+  assert.deepEqual(await updateStartupProviders(settings),[
+    {label:'Codex',detail:'업데이트 후 CLI 버전을 확인할 수 없어요.'},
+    {label:'Claude',detail:'시간 제한을 초과했어요.'}
+  ]);
+  assert.equal(npmUpdates,2);
+  assert.equal(claudeChecks,3);
+});
+
+test('npm Claude가 JS에서 네이티브 실행 파일로 바뀌어도 업데이트 버전을 다시 읽는다',{skip:process.platform!=='win32'},async()=>{
+  const prefix = 'C:\\Test Tools\\npm';
+  const pkg = path.join(prefix,'node_modules','@anthropic-ai','claude-code');
+  const legacy = path.join(pkg,'cli.js');
+  const native = path.join(pkg,'bin','claude.exe');
+  let updated = false;
+  // A failed update is returned, not thrown, so the result must be checked.
+  assert.deepEqual(await updateStartupProviders({
+    find: async provider => {
+      if (provider==='codex') throw Object.assign(new Error('Not installed'),{code:'DESKS_CLI_NOT_FOUND'});
+      return updated ? [native] : [process.execPath,legacy];
+    },
+    run: async (file,args) => {
+      if (args[0]===legacy) return {stdout:'2.1.318 (Claude Code)'};
+      if (file===native) {
+        assert.deepEqual(args,['--version']);
+        return {stdout:'2.1.337 (Claude Code)'};
+      }
+      if (args[1]==='view') return {stdout:'"2.1.337"'};
+      assert.deepEqual(args.slice(1,6),['install','--global','--prefix',prefix,'@anthropic-ai/claude-code@2.1.337']);
+      updated = true;
+      return {stdout:''};
+    }
+  }),[]);
+  assert.ok(updated);
+});
+
 test('실행 CLI의 모델과 추천 순서를 사용하고 조회 실패 시 로컬 목록을 표시한다',()=>{
   const old={slug:'gpt-6.1-sol',visibility:'list',priority:5};
   const newer={slug:'gpt-6.2-sol',visibility:'list',priority:1,service_tiers:[{id:'priority'}],supported_reasoning_levels:[{effort:'high'}]};
@@ -212,6 +294,56 @@ test('새 세션과 재사용 세션의 공책 도구는 지시 시점에 지정
   }
 });
 
+test('흐름 결과의 독립 리뷰는 시작 지시 원문만 추가로 읽을 수 있다',async t=>{
+  const root=await sandbox(t),fixture=path.join(root,'flow-review.mjs');
+  await writeFile(fixture,`
+    let prompt='';for await(const chunk of process.stdin)prompt+=chunk;
+    console.log(JSON.stringify({type:'result',structured_output:{status:'completed',text:prompt,question:'',options:[]}}));
+  `);
+  const store=new Store(':memory:','ko-KR');
+  t.after(()=>store.close());
+  const project=store.createProject({folder:root});
+  const book=store.createTask({projectId:project.id,name:'흐름 공책'});
+  const providers={codex:{available:true},claude:{available:true}};
+  const requestEntryId=runId=>store.snapshot().entries.find(e=>e.runId===runId&&e.kind==='request').id;
+  const unrelated=store.submit({deskId:book.id,provider:'codex',purpose:'chat',requestId:crypto.randomUUID(),prompt:'흐름과 관계없는 지시'});
+  assert.equal(store.claim(providers).id,unrelated.id);
+  store.finish(unrelated.id,{text:'앞선 대화 완료'});
+
+  const flow=store.createTaskFlow({requestId:crypto.randomUUID(),name:'구현 리뷰 반영',steps:[
+    {purpose:'implement',provider:'codex'},{purpose:'review',provider:'claude'},{purpose:'implement',provider:'codex'}
+  ]});
+  const tail='이 지시의 마지막 필수 조건';
+  const latest=store.snapshot().tasks.find(task=>task.id===book.id);
+  const start=store.startTaskFlow({flowId:flow.id,deskId:book.id,revision:latest.revision,expectedOwner:latest.owner,
+    requestId:crypto.randomUUID(),prompt:'가'.repeat(5000)+tail},providers);
+  assert.equal(store.claim(providers).id,start.id);
+  store.finish(start.id,{text:'첫 구현 완료'});
+  const review=store.claim(providers);
+  const oldReview=store.finish(review.id,{text:'이전 리뷰의 판정 문구'}).resultEntryId;
+  const implementation=store.claim(providers);
+  const target=store.finish(implementation.id,{text:'마지막 구현 완료',artifacts:{files:[{path:'patch.js',before:'old',after:'new'}]}});
+
+  const unrelatedId=requestEntryId(unrelated.id);
+  const originalId=requestEntryId(start.id);
+  const independent=store.submit({deskId:book.id,provider:'claude',purpose:'review',independentReview:true,refId:target.resultEntryId,
+    requestId:crypto.randomUUID(),prompt:'최종 구현을 검토해 주세요.\n참고할 공책 기록: '+unrelatedId+'\n참고할 공책 기록: '+oldReview});
+  const claimed=store.claim(providers);
+  assert.equal(claimed.id,independent.id);
+  const result=await executeRun({run:claimed,snapshot:store.snapshot({summaries:true,compact:true}),command:[process.execPath,fixture],
+    readArtifacts:id=>store.getEntry(id).artifacts,
+    notebookTools(refs){
+      const tools=store.notebookReferenceTools(refs);
+      const read=(id,offset=0)=>tools.notebook_read.call({refId:id,entryId:id,offset});
+      assert.deepEqual(read(originalId,5000),{entryId:originalId,text:tail,next:null});
+      assert.throws(()=>read(unrelatedId),/실행에서 지정/);
+      assert.throws(()=>read(oldReview),/실행에서 지정/);
+      return tools;
+    }});
+  assert.match(result.text,new RegExp(originalId));
+  assert.doesNotMatch(result.text,/이전 리뷰의 판정 문구|흐름과 관계없는 지시/);
+});
+
 test('독립 리뷰는 원래 자료와 질문에 대한 답만 새 CLI에 전달한다',async t=>{
   const root=await sandbox(t),fixture=path.join(root,'inspect.mjs');
   await writeFile(fixture,`
@@ -401,24 +533,37 @@ function optionValues(args,name) {
   return args.slice(start,end<0?undefined:end);
 }
 
-function assertClaudeLimits(args,settings,mcpServers={}) {
-  assert.deepEqual(JSON.parse(args[args.indexOf('--settings')+1]),settings);
-  assert.equal(args[args.indexOf('--permission-mode')+1],'auto');
+function assertClaudeLimits(args,settings,mcpServers={},mode='auto') {
+  const actual=JSON.parse(args[args.indexOf('--settings')+1]);
+  // A review adds the Bash guard hook, whose denial outranks settings allow rules.
+  if(mode==='default'){
+    const [guard]=actual.hooks.PreToolUse;
+    assert.equal(guard.matcher,'Bash');assert.match(guard.hooks[0].command,/^"[^"\\]+\/Desks\.Server(?:\.exe)?" --review-guard$/);
+    delete actual.hooks;
+  }
+  assert.deepEqual(actual,settings);
+  assert.equal(args[args.indexOf('--permission-mode')+1],mode);
   assert.ok(args.includes('--strict-mcp-config'));
   assert.deepEqual(JSON.parse(args[args.indexOf('--mcp-config')+1]),{mcpServers});
   assert.deepEqual(optionValues(args,'--disallowedTools'),Object.keys(mcpServers).length?[]:['mcp__*']);
 }
 
-function assertClaudeSkills(args,tools,settings) {
+function assertReadOnlyReview(args) {
+  assert.equal(args[args.indexOf('--sandbox')+1],'read-only');
+  assert.ok(args.includes('approval_policy="never"') && !args.includes('--approve-for-me'));
+}
+
+// A review runs in default permission mode, so reads are granted explicitly and shell writes are denied.
+function assertClaudeSkills(args,tools,settings,review=false) {
   assert.equal(args[args.indexOf('--tools')+1],tools);
   // Notebook references add read-only Desks tools. Everything else granted is the Skill tool.
   const allowed=optionValues(args,'--allowedTools'), desks=allowed.filter(name=>name.startsWith('mcp__desks__notebook_'));
-  assert.deepEqual(allowed.filter(name=>!desks.includes(name)),['Skill']);
+  assert.deepEqual(allowed.filter(name=>!desks.includes(name)),['Skill',...(review?['Read','Glob','Grep','WebSearch','WebFetch','Agent']:[])]);
   assert.ok(!args.includes('--disable-slash-commands'));
   assert.match(args[args.indexOf('--append-system-prompt')+1],/\$스킬이름.*Skill 도구/);
   const server=JSON.parse(args[args.indexOf('--mcp-config')+1]).mcpServers.desks;
   if(desks.length) assert.equal(server?.type,'http');
-  assertClaudeLimits(args,settings,desks.length?{desks:server}:{});
+  assertClaudeLimits(args,settings,desks.length?{desks:server}:{},review?'default':'auto');
 }
 
 test('긴 설계 원문은 양쪽 CLI에서 끝까지 읽을 수 있고 종료 뒤 정리된다',async t=>{
@@ -455,6 +600,7 @@ test('신규 외부 요청 분석은 두 CLI에서 도구와 기존 세션 없�
       assert.equal(args[args.indexOf('--sandbox')+1],'read-only');
       assert.ok(args.includes('features.shell_tool=false') && args.includes('features.multi_agent=false'));
       assert.ok(args.includes('--ignore-user-config') && args.includes('mcp_servers={}'));
+      assert.ok(args.includes(${JSON.stringify(disableLocalMcp)}));
     }else{
       assert.equal(args[args.indexOf('--tools')+1],'');
       assert.equal(args[args.indexOf('--setting-sources')+1],'');
@@ -486,6 +632,59 @@ test('신규 외부 요청 분석은 두 CLI에서 도구와 기존 세션 없�
     const result=await executeRun({run,snapshot,files,command:[process.execPath,fixture]});
     assert.deepEqual(result,{status:'completed',text:'확인할 내용'});
   }
+});
+
+test('목표 공책의 AI 입력에 상위 목표가 보인다',async t=>{
+  const folder=await sandbox(t),script=path.join(folder,'goal-prompt.mjs');
+  const store=new Store(':memory:','ko-KR');
+  t.after(()=>store.close());
+  await writeFile(script,`
+    let text='';for await(const chunk of process.stdin)text+=chunk;
+    const result={status:'completed',text,question:'',options:[],questions:[],addedTaskGoals:[],completedTaskGoals:[]};
+    console.log(JSON.stringify(process.argv[2]==='exec'
+      ? {type:'item.completed',item:{type:'agent_message',text:JSON.stringify(result)}}
+      : {type:'result',structured_output:result}));
+  `);
+  const project=store.createProject({folder,name:'개발'});
+  const shared='우편 전체 수령 — HasMore 조건 확인\r\n보상 누락 방지';
+  const parent=store.createTask({projectId:project.id,name:'원 공책',goal:shared});
+  const goalId=store.snapshot().tasks.find(task=>task.id===parent.id).goalItems[0].id;
+  const child=store.createGoalNotebook({deskId:parent.id,goalId});
+  let local;
+
+  async function turn(deskId,provider,resumed=false) {
+    const pending=store.submit({deskId,provider,purpose:'chat',prompt:'지금 목표를 확인해 주세요.',requestId:crypto.randomUUID()});
+    const run=store.claim();
+    assert.equal(run.id,pending.id);
+    assert.equal(run.sessionId,resumed?deskId:null);
+    const snapshot=store.snapshot({summaries:true,compact:true});
+    const result=await executeRun({run,snapshot,command:[process.execPath,script]});
+    store.finish(run.id,{text:'확인했어요.',sessionId:deskId,contextHashes:result.contextHashes});
+    return result.text;
+  }
+  function checkGoals(prompt,done,isChild) {
+    const sharedGoal={id:goalId,text:shared,done,...(isChild && {parent:true})};
+    const lines=prompt.split('\n');
+    const heading=lines.findIndex(line=>line.startsWith('현재 작업 목표 목록'));
+    assert.ok(heading>=0);
+    const expected=isChild && local ? [sharedGoal,{id:local.id,text:local.text,done:false}] : [sharedGoal];
+    assert.deepEqual(JSON.parse(lines[heading+1]),expected);
+    if(isChild) assert.doesNotMatch(prompt,/^작업 목표: 없음$/m);
+    assert.equal(prompt.split(JSON.stringify(shared)).length-1,1);
+    assert.equal(prompt.split('보상 누락 방지').length-1,1);
+    if(local) assert.equal(prompt.split(local.text).length-1,isChild?1:0);
+  }
+
+  checkGoals(await turn(parent.id,'codex'),false,false);
+  checkGoals(await turn(child.id,'claude'),false,true);
+  [local]=store.updateDesk({deskId:child.id,goal:'하위 세부 검증 목표'}).goalItems;
+  checkGoals(await turn(child.id,'claude',true),false,true);
+  assert.doesNotMatch(await turn(child.id,'claude',true),/^현재 작업 목표 목록|보상 누락 방지|하위 세부 검증 목표/m);
+  store.setTaskGoalDone({deskId:child.id,goalId,done:true});
+  checkGoals(await turn(parent.id,'codex',true),true,false);
+  checkGoals(await turn(child.id,'claude',true),true,true);
+  store.setTaskGoalDone({deskId:parent.id,goalId,done:false});
+  checkGoals(await turn(child.id,'claude',true),false,true);
 });
 
 test('두 CLI는 합의된 작업 목표를 구조화된 결과에 담는다',async t=>{
@@ -809,9 +1008,10 @@ test('자동 분류는 별도 폴더에서 셸 없이 현재 대화만 판단한
     const [log,...args]=process.argv.slice(2);
     let prompt='';for await(const chunk of process.stdin) prompt+=chunk;
     const schema=JSON.parse(args[0]==='exec' ? readFileSync(args[args.indexOf('--output-schema')+1],'utf8') : args[args.indexOf('--json-schema')+1]);
-    writeFileSync(log,JSON.stringify({args,prompt,cwd:process.cwd(),choices:schema.properties.purpose.enum,
-      modelKinds:schema.properties.modelKind.enum,required:schema.required}));
-    const result=prompt.includes('설계안을 써 주세요') ? {purpose:'chat',modelKind:'design'} : {purpose:'implement'};
+    writeFileSync(log,JSON.stringify({args,prompt,cwd:process.cwd(),choices:schema.properties.purpose?.enum,
+      modelKinds:schema.properties.modelKind?.enum,required:schema.required}));
+    const result=!schema.properties.purpose ? {} : prompt.includes('설계안을 써 주세요') ? {purpose:'chat',modelKind:'design'} : {purpose:'implement'};
+    if(schema.properties.workPatternIds)result.workPatternIds=['method'];
     if(schema.properties.title && prompt.includes('title에 담는다'))result.title='변경사항 커밋';
     console.log(JSON.stringify(args[0]==='exec' ? {item:{type:'agent_message',text:JSON.stringify(result)}} : {type:'result',structured_output:result}));
   `);
@@ -845,6 +1045,23 @@ test('자동 분류는 별도 폴더에서 셸 없이 현재 대화만 판단한
     const named=await classifyRun({run:{...input,provider,needsConversationTitle:true},snapshot,provider:{},
       command:[process.execPath,fixture,log]});
     assert.deepEqual(named,{purpose:'implement',title:'변경사항 커밋'});
+    const workPatternCandidates=[{id:'method',text:'실패한 테스트를 먼저 확인해 주세요.'}];
+    const withPattern=await classifyRun({run:{...input,provider,purpose:'auto'},snapshot,provider:{},workPatternCandidates,
+      command:[process.execPath,fixture,log]});
+    assert.deepEqual(withPattern,{purpose:'implement',workPatternIds:['method']});
+    const namedWithPattern=await classifyRun({run:{...input,provider,purpose:'auto',needsConversationTitle:true},
+      snapshot,provider:{},workPatternCandidates,command:[process.execPath,fixture,log]});
+    assert.deepEqual(namedWithPattern,{purpose:'implement',workPatternIds:['method'],title:'변경사항 커밋'});
+    const titleCall=JSON.parse(await readFile(log,'utf8'));
+    assert.ok(titleCall.required.includes('title') && titleCall.required.includes('workPatternIds'));
+    assert.doesNotMatch(titleCall.prompt,/이름을 정하기 어려우면 빈 문자열/);
+    const independent=await classifyRun({run:{...input,provider,purpose:'projectReview',independentReview:true},snapshot,
+      provider:{},workPatternCandidates,patternOnly:true,command:[process.execPath,fixture,log]});
+    assert.deepEqual(independent,{workPatternIds:['method']});
+    const selectionCall=JSON.parse(await readFile(log,'utf8'));
+    assert.deepEqual(selectionCall.required,['workPatternIds']);
+    assert.match(selectionCall.prompt,/독립 리뷰에서는 검토 절차만 고른다/);
+    assert.match(selectionCall.prompt,/실패한 테스트를 먼저 확인/);
 
     for(const [model,effort] of [['routing-model','medium'],['','']]){
       const classified=await classifyRun({run:{...input,provider,prompt:'설계안을 써 주세요',modelSettings:{auto:{model,effort}}},
@@ -1039,6 +1256,40 @@ test('변경본은 처음 1,000개 경로를 저장하고 본문과 경로의 �
   assert.match(direct.note,/변경 1002개/);
 });
 
+test('프로젝트 리뷰는 검토 중 바뀐 파일만 경고하고 시작 시점 변경본을 보존한다',async t=>{
+  const root=await sandbox(t),folder=path.join(root,'repo');
+  await mkdir(folder);
+  const fixture=path.join(root,'review.mjs');
+  await writeFile(fixture,`
+    import {writeFileSync} from 'node:fs';
+    for await (const chunk of process.stdin) {}
+    const [, , file, value]=process.argv;
+    if(file) writeFileSync(file,value);
+    console.log(JSON.stringify({type:'result',structured_output:{status:'completed',text:'검토 완료',question:'',options:[]}}));
+  `);
+  const review=(file='',value='',extra={},language='ko')=>executeRun({
+    run:{...input,provider:'claude',purpose:'projectReview',...extra},
+    snapshot:{...snapshot,projects:[{id:'p',name:'P',folder}],globalSettings:{language}},
+    command:[process.execPath,fixture,file,value]
+  });
+  const warning='리뷰 도중 프로젝트 파일이 변경되었습니다. 일부 검토 결과가 현재 코드와 다를 수 있습니다.';
+  assert.ok((await review('source.js','before')).text.includes(warning),'Git이 없는 프로젝트의 새 파일');
+  execFileSync('git',['-C',folder,'init','-q'],{windowsHide:true});
+  await writeFile(path.join(folder,'.gitignore'),'build.log\n');
+  assert.equal((await review()).text,'검토 완료');
+  assert.equal((await review('build.log','generated')).text,'검토 완료');
+  const result=await review('source.js','after');
+  assert.equal(result.text,'검토 완료\n\n> ⚠️ '+warning);
+  const saved=result.artifacts.files.find(f=>f.path==='source.js');
+  assert.match(saved.diff,/before/);
+  assert.doesNotMatch(saved.diff,/after/);
+  assert.equal(await readFile(path.join(folder,'source.js'),'utf8'),'after');
+  const independent=await review('source.js','latest',{independentReview:true},'en');
+  assert.match(independent.text,/Project files changed during the review/);
+  assert.equal(independent.artifacts,undefined);
+  assert.equal((await review('source.js','next',{purpose:'review',refId:'target'})).text,'검토 완료');
+});
+
 test('두 CLI에 셸을 거치지 않고 프롬프트를 전달하고 결정과 세션을 받는다',async t => {
   const root = await sandbox(t);
   const folder = path.join(root,'프로젝트 & 공백');
@@ -1101,10 +1352,11 @@ test('두 CLI에 셸을 거치지 않고 프롬프트를 전달하고 결정과 
     await assert.rejects(readFile(info.indexPath),{code:'ENOENT'});
     if(provider==='claude') assert.equal(info.args[info.args.indexOf('--add-dir')+1],path.dirname(info.indexPath));
     assert.ok(info.args.includes('custom-model'));
-    if(provider==='claude') assertClaudeSkills(info.args,'Read,Glob,Grep,Bash,Skill,WebSearch,WebFetch,Agent',{fastMode:true});
+    if(provider==='claude') assertClaudeSkills(info.args,'Read,Glob,Grep,Bash,Skill,WebSearch,WebFetch,Agent',{fastMode:true},true);
     else assert.ok(info.args.includes('service_tier="priority"'));
     if (provider === 'codex') {
-      assertApproveForMe(info.args);
+      assertReadOnlyReview(info.args);
+      assert.match(info.prompt,/프로젝트 원본에 쓸 수 없게/);
       assert.ok(info.args.includes('features.multi_agent_v2=true'));
       assert.ok(!info.args.includes('--ignore-user-config') && !info.args.some(arg=>arg.startsWith('web_search=')));
       assert.deepEqual(events.filter(line=>line.includes('웹 검색') || line.includes('web_search')),['웹 검색 · Node.js 공식 문서']);
@@ -1142,8 +1394,8 @@ test('두 CLI에 셸을 거치지 않고 프롬프트를 전달하고 결정과 
     assert.doesNotMatch(direct.prompt,/PRIVATE_MARKER/);
     assert.ok(projectReview.artifacts.files.some(f=>f.path==='source.js'));
     assert.equal(projectReview.artifacts.files.find(f=>f.path==='credentials.json').diff,OMITTED);
-    if (provider === 'codex') assertApproveForMe(direct.args);
-    else assertClaudeSkills(direct.args,'Read,Glob,Grep,Bash,Skill,WebSearch,WebFetch,Agent',{});
+    if (provider === 'codex') assertReadOnlyReview(direct.args);
+    else assertClaudeSkills(direct.args,'Read,Glob,Grep,Bash,Skill,WebSearch,WebFetch,Agent',{},true);
   }
 });
 
@@ -1255,18 +1507,22 @@ test('Codex app-server는 새 공책 실행과 세션 재개에 나 대신 승�
   const snap={...snapshot,projects:[{...snapshot.projects[0],folder:root}]};
   for(const [purpose,sessionId] of [['review',null],['implement',id]]){
     const notes=[], activities=[];
-    await executeRun({run:{...input,purpose,sessionId},snapshot:snap,onControl(){},onActivity:text=>activities.push(text),onProgress:text=>notes.push(text),command:[process.execPath,fixture,log]});
+    let accepted=0;
+    await executeRun({run:{...input,purpose,sessionId},snapshot:snap,onControl(){},onPromptAccepted:()=>{accepted++;},onActivity:text=>activities.push(text),onProgress:text=>notes.push(text),command:[process.execPath,fixture,log]});
+    assert.equal(accepted,1);
     assert.deepEqual(activities.filter(line=>line.includes('웹 검색')),['웹 검색 · Node.js · 출시 일정']);
     assert.deepEqual(notes,['명령의 결과를 확인해요.']);
     const {method,params,args}=JSON.parse(await readFile(log,'utf8'));
     assert.ok(args.includes('app-server')&&!args.some(arg=>arg.startsWith('features.plugins=')));
+    assert.ok(args.includes(disableLocalMcp));
     assert.ok(args.includes('features.multi_agent_v2=true'));
     assert.ok(!args.some(arg=>arg.startsWith('web_search=')));
     assert.equal(method,sessionId?'thread/resume':'thread/start');
     assert.equal(params.threadId,sessionId ?? undefined);
-    assert.equal(params.approvalPolicy,'on-request');
-    assert.equal(params.approvalsReviewer,'auto_review');
-    assert.equal(params.sandbox,'workspace-write');
+    // A notebook review keeps reading through the shell but cannot write or escalate.
+    assert.equal(params.approvalPolicy,purpose==='review'?'never':'on-request');
+    assert.equal(params.approvalsReviewer,purpose==='review'?undefined:'auto_review');
+    assert.equal(params.sandbox,purpose==='review'?'read-only':'workspace-write');
   }
   await executeRun({run:{...input,folder:root,build:{stage:'review'},buildPrompt:'검토'},command:[process.execPath,fixture,log]});
   const build=JSON.parse(await readFile(log,'utf8'));
@@ -1274,6 +1530,21 @@ test('Codex app-server는 새 공책 실행과 세션 재개에 나 대신 승�
   assert.ok(build.args.includes('features.multi_agent_v2=false'));
   assert.equal(build.params.approvalPolicy,'never');
   assert.equal(build.params.sandbox,'read-only');
+  assert.deepEqual(build.params.config.mcp_servers[localMcpName],disabledLocalMcp);
+});
+
+test('명령 검증기도 Desks 운영 MCP를 비활성화한다',async t=>{
+  const root=await sandbox(t),fixture=path.join(root,'command-server.mjs');
+  await writeFile(fixture,`
+    import {createInterface} from 'node:readline';
+    for await(const line of createInterface({input:process.stdin})){
+      const {id,method}=JSON.parse(line);
+      if(method==='initialize') console.log(JSON.stringify({id,result:{}}));
+      if(method==='command/exec') console.log(JSON.stringify({id,result:{args:process.argv.slice(2)}}));
+    }
+  `);
+  const result=await sandboxCommand(root,['node','--version'],{command:[process.execPath,fixture]});
+  assert.ok(result.args.includes(disableLocalMcp));
 });
 
 test('Codex 세션 잠금은 작업 시작 전에만 새 세션에서 한 번 복원한다',async t=>{
@@ -1344,4 +1615,164 @@ test('세션 소실은 시작 전 한 번 복원하고 이미 시작한 실패�
   assert.equal(result.text,'복원');
   await assert.rejects(executeRun({run,snapshot,command:[process.execPath,fixture,counter,'yes']}),/session not found/);
   assert.equal(await readFile(counter,'utf8'),'xxx');
+});
+
+test('작업 방식 프롬프트: 분석은 목록의 자료 파일만 읽고 근거가 있는 항목을 돌려준다',async t=>{
+  const root=await sandbox(t), fixture=path.join(root,'pattern.mjs'), dir=path.join(root,'materials');
+  await mkdir(dir);
+  await writeFile(path.join(root,'secret.txt'),'목록 밖 비밀');
+  const long='가'.repeat(20000);
+  const notebooks=[
+    {deskId:'d1',items:[{id:'e1',text:'리뷰는 변경한 파일만 읽어 주세요'},{id:'ai1',text:'AI가 쓴 긴 답변',contextOnly:true}]},
+    {deskId:'d2',items:[{id:'e2',text:long}]},
+    {deskId:'d3',items:[{id:'e3',text:'리뷰 때는 바뀐 파일부터 봐 주세요'}]}
+  ];
+  const written={
+    'index.json':JSON.stringify({cutoffSeq:9,notebooks:[{deskId:'d1',title:'가장 오래된 공책',file:'notebook-1.json'},
+      {deskId:'d2',title:'중간 공책',file:'notebook-2.json'},{deskId:'d3',title:'가장 최근 공책',file:'notebook-3.json'}]},null,1),
+    'decisions.json':JSON.stringify([{id:'dec1',version:3,text:'존댓말을 쓴다'}],null,1)
+  };
+  notebooks.forEach((book,i)=>{written['notebook-'+(i+1)+'.json']=JSON.stringify(book,null,1);});
+  for(const [name,text] of Object.entries(written)) await writeFile(path.join(dir,name),text);
+  await writeFile(fixture,`
+    import {readFileSync,writeFileSync} from 'node:fs';
+    const [log,mode,...args]=process.argv.slice(2);
+    const exec=args[0]==='exec';
+    const value=flag=>args[args.indexOf(flag)+1];
+    const url=exec
+      ? new URL(args.find(arg=>arg.startsWith('mcp_servers=')).split('"')[1])
+      : new URL(JSON.parse(value('--mcp-config')).mcpServers.desks.url);
+    async function rpc(method,params){
+      const response=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},
+        body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});
+      return (await response.json()).result;
+    }
+    const call=(name,input)=>rpc('tools/call',{name,arguments:input});
+    let prompt='';for await(const chunk of process.stdin)prompt+=chunk;
+    const schema=JSON.parse(exec?readFileSync(value('--output-schema'),'utf8'):value('--json-schema'));
+    const {tools}=await rpc('tools/list');
+    const files=JSON.parse((await call('work_pattern_list',{})).content[0].text).files;
+    const texts={},pages={};
+    for(const name of files){
+      let text='',offset=0,count=0;
+      do{
+        const page=JSON.parse((await call('work_pattern_read',{name,offset})).content[0].text);
+        text+=page.text;offset=page.next;count++;
+      }while(offset!==null);
+      texts[name]=text;pages[name]=count;
+    }
+    const outside=await call('work_pattern_read',{name:'../secret.txt'});
+    const unlisted=await call('work_pattern_read',{name:'notebook-9.json'});
+    const absolute=await call('work_pattern_read',{name:process.argv[1]});
+    const user=files.filter(name=>name.startsWith('notebook-')).map(name=>JSON.parse(texts[name]).items.find(item=>!item.contextOnly));
+    const result=mode==='invalid'
+      ? {items:[{text:'근거 없는 항목'}]}
+      : {items:[{text:'리뷰를 요청받으면 변경한 파일만 읽고 근거를 적는다',overlapDecisionId:null,
+          evidence:[{entryId:user[0].id,quote:user[0].text},{entryId:user[2].id,quote:user[2].text}]}]};
+    writeFileSync(log,JSON.stringify({args,prompt,schema,tools:tools.map(tool=>tool.name),files,pages,texts,cwd:process.cwd(),
+      denied:[outside.isError,unlisted.isError,absolute.isError],secretLeaked:JSON.stringify([outside,unlisted,absolute]).includes('목록 밖 비밀')}));
+    if(exec)writeFileSync(value('--output-last-message'),JSON.stringify(result));
+    else console.log(JSON.stringify({type:'result',structured_output:result}));
+  `);
+  const names=Object.keys(written).sort();
+  const files=[{name:'index.json'},{name:'decisions.json'},{name:'notebook-1.json'},{name:'notebook-2.json'},{name:'notebook-3.json'}];
+  for(const [provider,route] of [['claude','claude'],['codex','exec']]){
+    const log=path.join(root,route+'.json');
+    const run={id:'analysis',deskId:'pattern-desk',projectId:'p',provider,purpose:'chat',prompt:'작업 방식 분석을 요청해요. 폴더: '+dir,
+      workPatternMaterials:{dir,files}};
+    const result=await executeRun({run,command:[process.execPath,fixture,log,'normal']});
+    const sent=JSON.parse(await readFile(log,'utf8'));
+    const expected=[{text:'리뷰를 요청받으면 변경한 파일만 읽고 근거를 적는다',overlapDecisionId:null,
+      evidence:[{entryId:'e1',quote:'리뷰는 변경한 파일만 읽어 주세요'},{entryId:'e3',quote:'리뷰 때는 바뀐 파일부터 봐 주세요'}]}];
+    assert.equal(result.status,'completed');
+    assert.deepEqual(result.items,expected);
+    assert.deepEqual(JSON.parse(result.text).items,expected);
+    // Every listed file reaches the model whole, so the oldest and the most recent notebooks are both in the index it read.
+    assert.deepEqual([...sent.files].sort(),names);
+    assert.deepEqual(sent.texts,written);
+    assert.ok(sent.pages['notebook-2.json']>=2);
+    assert.match(sent.texts['index.json'],/가장 오래된 공책/);
+    assert.match(sent.texts['index.json'],/가장 최근 공책/);
+    assert.equal(JSON.parse(sent.texts['notebook-1.json']).items.find(item=>item.id==='ai1').contextOnly,true);
+    assert.deepEqual(sent.tools,['work_pattern_list','work_pattern_read']);
+    assert.deepEqual(sent.denied,[true,true,true]);
+    assert.equal(sent.secretLeaked,false);
+    assert.deepEqual(sent.schema.required,['items']);
+    assert.deepEqual(sent.schema.properties.items.items.required,['text','evidence','overlapDecisionId']);
+    assert.deepEqual(sent.schema.properties.items.items.properties.evidence.items.required,['entryId','quote']);
+    assert.ok(sent.prompt.includes(run.prompt));
+    assert.match(sent.prompt,/반대 사례가 있으면 적용 상황을 좁혀/);
+    assert.match(sent.prompt,/그래도 엇갈리면 그 항목은 등록을 보류/);
+    assert.match(sent.prompt,/contextOnly 표시가 있는 AI 기록은.*근거로 쓰지 않는다/);
+    assert.match(sent.prompt,/가장 오래된 공책부터 가장 최근 공책까지/);
+    assert.notEqual(sent.cwd,process.cwd());
+    assert.ok(!sent.args.includes('--resume') && !sent.args.includes('resume'));
+    if(provider==='claude'){
+      assert.equal(sent.args[sent.args.indexOf('--tools')+1],'');
+      assert.deepEqual(optionValues(sent.args,'--allowedTools'),['mcp__desks__work_pattern_list','mcp__desks__work_pattern_read']);
+      assert.deepEqual(JSON.parse(sent.args[sent.args.indexOf('--settings')+1]),{disableAllHooks:true,disableSkillShellExecution:true});
+      assert.ok(sent.args.includes('--no-session-persistence') && sent.args.includes('--strict-mcp-config'));
+    } else {
+      assert.equal(sent.args[sent.args.indexOf('--sandbox')+1],'read-only');
+      for(const option of ['--ephemeral','--ignore-user-config','approval_policy="never"','features.shell_tool=false','features.multi_agent=false'])
+        assert.ok(sent.args.includes(option),option);
+    }
+    await assert.rejects(executeRun({run,command:[process.execPath,fixture,path.join(root,route+'-invalid.json'),'invalid']}),/최종 응답/);
+  }
+  await assert.rejects(executeRun({run:{provider:'claude',prompt:'분석',workPatternMaterials:{dir,files:[]}},command:[process.execPath,fixture,path.join(root,'none.json'),'normal']}),/작업 방식 자료/);
+});
+
+test('작업 방식 프롬프트: 적용한 작업에는 판 번호와 패턴 문장과 우선순위를 넣고 근거 인용은 넣지 않는다',()=>{
+  const workPattern={applied:true,version:4,items:[
+    {text:'리뷰를 요청받으면 변경한 파일만 읽는다',evidence:[{entryId:'e1',quote:'비공개 인용 문장'}]},'구현 전에는 완료 조건을 먼저 적는다']};
+  for(const provider of ['codex','claude']){
+    const prompt=notebookPrompt({...input,provider,workPattern},snapshot);
+    assert.match(prompt,/작업 방식 패턴 판 v4/);
+    assert.match(prompt,/- 리뷰를 요청받으면 변경한 파일만 읽는다/);
+    assert.match(prompt,/- 구현 전에는 완료 조건을 먼저 적는다/);
+    assert.match(prompt,/우선순위는 이번 사용자 지시, 유효한 프로젝트 결정, 작업 방식 패턴 순/);
+    assert.doesNotMatch(prompt,/비공개 인용 문장/);
+    // The pattern comes before the instruction of this turn, which outranks it.
+    assert.ok(prompt.indexOf('작업 방식 패턴 판 v4')<prompt.indexOf('이번 사용자 지시'));
+  }
+  assert.doesNotMatch(notebookPrompt(input,snapshot),/작업 방식 패턴/);
+  assert.doesNotMatch(notebookPrompt({...input,workPattern:{applied:true,version:4,items:[]}},snapshot),/작업 방식 패턴/);
+});
+
+test('작업 방식 프롬프트: 과거 실행에 고정된 판이 있어도 독립 리뷰에는 전달하지 않는다',()=>{
+  const workPattern={applied:true,version:2,items:[{id:'a',text:'검토할 때는 호출부까지 확인한다',
+    evidence:[{entryId:'evidence-entry-secret',quote:'호출부는 꼭 보세요'}],notebook:'지난 공책 이름'},
+  {id:'b',text:'결과를 읽기 전에 요구사항부터 다시 읽는다'}]};
+  const prompt=notebookPrompt({...input,purpose:'review',refId:'target',independentReview:true,workPattern},snapshot);
+  assert.doesNotMatch(prompt,/작업 방식 패턴|검토할 때는 호출부까지 확인한다|결과를 읽기 전에 요구사항부터 다시 읽는다|호출부는 꼭 보세요|evidence-entry-secret|지난 공책 이름/);
+});
+
+test('작업 방식 프롬프트: 재사용 세션은 실행할 때마다 적용과 해제 상태를 명시한다',async t=>{
+  const resumed={...input,sessionId:id,cursor:6};
+  const on=notebookPrompt({...resumed,workPattern:{applied:true,version:5,items:['변경한 파일만 읽는다']}},snapshot);
+  assert.match(on,/이전에 전달한 작업 방식 패턴을 다음 현재 판으로 대체한다/);
+  assert.match(on,/작업 방식 패턴 판 v5/);
+  const off=notebookPrompt({...resumed,workPattern:{applied:false}},snapshot);
+  assert.match(off,/작업 방식 패턴: 이번 실행에는 적용하지 않는다\(해제\)/);
+  assert.match(off,/이전에 전달한 작업 방식 패턴은 모두 폐기/);
+  // A reused session may still hold an earlier pattern, so an omitted field or an applied version without sentences retracts it too.
+  for(const run of [resumed,{...resumed,workPattern:{applied:true,version:5,items:[]}}]){
+    const omitted=notebookPrompt(run,snapshot);
+    assert.match(omitted,/이번 실행에는 적용하지 않는다\(해제\)/);
+    assert.match(omitted,/이전에 전달한 작업 방식 패턴은 모두 폐기/);
+  }
+  // A fresh session has nothing to retract.
+  assert.doesNotMatch(notebookPrompt({...input,workPattern:{applied:false}},snapshot),/작업 방식 패턴/);
+  assert.doesNotMatch(notebookPrompt(input,snapshot),/작업 방식 패턴/);
+  // The sentence reaches the CLI itself: the resumed turn is sent to the stub on stdin.
+  const root=await sandbox(t), fixture=path.join(root,'resumed.mjs'), log=path.join(root,'prompt.txt');
+  await writeFile(fixture,`
+    import {writeFileSync} from 'node:fs';
+    let prompt='';for await(const chunk of process.stdin)prompt+=chunk;
+    writeFileSync(process.argv[2],prompt);
+    console.log(JSON.stringify({type:'thread.started',thread_id:'${id}'}));
+    console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:JSON.stringify({status:'completed',text:'완료',question:'',options:[]})}}));
+  `);
+  await executeRun({run:{...resumed,workPattern:{applied:false}},snapshot,command:[process.execPath,fixture,log]});
+  assert.match(await readFile(log,'utf8'),/작업 방식 패턴: 이번 실행에는 적용하지 않는다\(해제\)/);
 });

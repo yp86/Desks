@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RootNamespace>Desks</RootNamespace>
+    <EnableDefaultContentItems>false</EnableDefaultContentItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="assets.json;asset-aliases.json;../../storage/backend/*.sql;../../language/backend/*.json;../../*/backend/*.schema.json;../../notebook/backend/instructions.json" LogicalName="Desks.%(Filename)%(Extension)" />
+    <InternalsVisibleTo Include="Desks.Probe" />
+    <PackageReference Include="Markdig" Version="0.41.3" />
+    <ProjectReference Include="../../files/backend/Desks.Files.csproj" />
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.9" />
+    <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <Compile Include="../../*/backend/*.cs" Exclude="../../api/backend/*.cs;../../files/backend/*.cs" />
+    <Compile Include="../../../internal/*/backend/*.cs" />
+  </ItemGroup>
+</Project>

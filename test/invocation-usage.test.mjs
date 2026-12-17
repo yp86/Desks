@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {classifyRun,executeRun,summarizeBuild} from '../cli.mjs';
-import {startUsage} from '../invocation-usage.mjs';
+import {classifyRun,executeRun,summarizeBuild} from './fixtures/cli.mjs';
+import {startUsage} from './fixtures/providers.mjs';
 
 const run={id:'r',deskId:'t',projectId:'p',purpose:'chat',provider:'codex',prompt:'확인'};
 const snapshot={projects:[{id:'p',folder:process.cwd()}],tasks:[{id:'t'}],runs:[],entries:[],decisions:[]};

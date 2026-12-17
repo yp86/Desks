@@ -4,9 +4,9 @@ import {mkdtemp,mkdir,writeFile,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {startDesks} from '../server.mjs';
-import {git} from '../build-files.mjs';
-import {executeRun} from '../cli.mjs';
+import {startDesks} from './fixtures/server.mjs';
+import {git} from './fixtures/build-files.mjs';
+import {executeRun} from './fixtures/cli.mjs';
 
 for(const provider of ['codex','claude']){
   test('실제 구현 합의 · '+provider+' 제출과 상대의 직접 재검토',{skip:process.env.DESKS_BUILD_LIVE!=='1',timeout:600000},async t=>{
@@ -23,7 +23,7 @@ for(const provider of ['codex','claude']){
       if(stage==='review')input.run.buildPrompt+='\ninspect로 직접 읽은 첫 줄이 working이면 반드시 revise, finished이면 F1을 재확인하세요. checks의 proof 값은 반환된 UUID 하나만 복사하세요.';
       return executeRun(input);
     };
-    const app=await startDesks({dbPath:path.join(root,'desk.db'),port:0,execute});
+    const app=await startDesks({liveProviders:true,dbPath:path.join(root,'desk.db'),port:0,execute});
     t.after(async()=>{await app.close();await rm(root,{recursive:true,force:true,maxRetries:5});});
     async function post(action,data){
       const res=await fetch(app.url+'/api/'+action,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(data)});
@@ -55,4 +55,3 @@ for(const provider of ['codex','claude']){
     assert.fail('실제 CLI 응답 시간 초과');
   });
 }
-

@@ -1,0 +1,9 @@
+{
+  "origin": [
+    {"id": "local", "input": {"origin": "http://127.0.0.1:43817", "headers": {"host": "127.0.0.1:43817"}}, "expected": true},
+    {"id": "same-origin", "input": {"origin": "http://127.0.0.1:43817", "headers": {"host": "127.0.0.1:43817", "origin": "http://127.0.0.1:43817"}}, "expected": true},
+    {"id": "other-host", "input": {"origin": "http://127.0.0.1:43817", "headers": {"host": "example.org"}}, "expected": false},
+    {"id": "other-origin", "input": {"origin": "http://127.0.0.1:43817", "headers": {"host": "127.0.0.1:43817", "origin": "https://example.org"}}, "expected": false},
+    {"id": "cross-site", "input": {"origin": "http://127.0.0.1:43817", "headers": {"host": "127.0.0.1:43817", "sec-fetch-site": "cross-site"}}, "expected": false}
+  ]
+}

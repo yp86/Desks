@@ -1,0 +1,24 @@
+{
+  "summary": "등록 충돌과 화면·입력 상태를 확인한 뒤 단축키를 실행해요.",
+  "dependsOn": ["language", "protocol"],
+  "adapters": [],
+  "tasks": {
+    "keys": {
+      "title": "키 조합과 입력 우선순위",
+      "at": ["shortcuts.ts", "function createShortcuts("],
+      "example": ["test/shortcuts.test.mjs", "처리된 키"],
+      "caller": ["features/shortcuts/shortcut-controls.ts", "const registry = createShortcuts("],
+      "rule": "한글 조합·편집 키와 열린 대화상자를 먼저 확인하고 본창 전용 기능은 브라우저에서 실행하지 않아요."
+    }
+  },
+  "regression": {
+    "test/shortcuts.test.mjs": ["실제 단축키 등록부", "본창 전용 키", "단축키는 화면", "기본 입력·브라우저", "처리된 키"]
+  },
+  "policies": ["shortcuts.ts"],
+  "browser": {
+    "test/browser-shortcuts.test.mjs": [
+      "기본 단축키 목록은 설정에서", "등록한 단축키는 기능과", "잘못된 단축키 등록", "반복되는 답변의 단축키는",
+      "본창에서는 Ctrl+N으로"
+    ]
+  }
+}

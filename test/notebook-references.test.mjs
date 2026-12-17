@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {tmpdir} from 'node:os';
-import {Store} from '../store.mjs';
-import {notebookReferenceInput} from '../public/response.js';
+import {Store} from './fixtures/store.mjs';
+import {notebookReferenceInput} from '../generated/notebook/response.js';
+import {notebookPrompt,notebookReferenceInputIds} from './fixtures/notebook.mjs';
 
 function fixture(t) {
   const store=new Store(':memory:','ko-KR');
@@ -96,6 +97,34 @@ test('같은 공책을 두 번 예약하면 합쳐진 후속 지시에도 각각
   assert.deepEqual(refs.map(x=>x.entryId),[first.resultEntryId,second.resultEntryId]);
   assert.deepEqual(refs.map(x=>x.raw),[token(source),token(source)]);
   assert.deepEqual(store.notebookReferencesFor(active,[firstSupplement.entryId,secondSupplement.entryId]).map(x=>x.entryId),refs.map(x=>x.entryId));
+});
+
+test('작업 흐름의 자동 리뷰에는 시작할 때 고정한 참조만 전달된다',t=>{
+  const {store,source,destination,token,run,inputId}=fixture(t);
+  const original=store.finish(run(source,'초안').id,{text:'서버 설계 첫 판본'});
+  const providers={codex:{available:true},claude:{available:true}};
+  const flow=store.createTaskFlow({requestId:randomUUID(),name:'구현 후 리뷰',
+    steps:[{purpose:'implement',provider:'codex'},{purpose:'review',provider:'claude'}]});
+  const first=store.startTaskFlow({flowId:flow.id,deskId:destination.id,revision:destination.revision,
+    expectedOwner:destination.owner,requestId:randomUUID(),prompt:token(source)+'에 맞춰 구현해 주세요.'},providers);
+  assert.equal(store.claim(providers).id,first.id);
+  const newer=store.finish(run(source,'설계 수정').id,{text:'서버 설계 최신 판본'});
+  store.finish(first.id,{text:'구현 완료'});
+
+  const review=store.claim(providers);
+  const snapshot=store.snapshot();
+  const refs=store.notebookReferencesFor(review,notebookReferenceInputIds(review,snapshot));
+  assert.equal(review.purpose,'review');
+  assert.ok(refs.some(item=>item.requestEntryId===inputId(first)));
+  const copied=refs.find(item=>item.requestEntryId===inputId(review));
+  assert.ok(copied);
+  assert.ok(refs.every(item=>item.entryId===original.resultEntryId));
+  assert.equal(copied.throughSeq,refs.find(item=>item.requestEntryId===inputId(first)).throughSeq);
+  const prompt=notebookPrompt({...review,notebookReferences:refs},snapshot);
+  assert.match(prompt,new RegExp(copied.refId));
+  assert.match(prompt,/서버 설계 첫 판본/);
+  assert.doesNotMatch(prompt,/서버 설계 최신 판본/);
+  assert.throws(()=>store.notebookReferenceTools(refs).notebook_read.call({refId:copied.refId,entryId:newer.resultEntryId}),/범위/);
 });
 
 test('공책 단위 참조는 실제 채택한 판본 전문을 우선하고 특정 답변은 질문과 최종 보고서를 그대로 연다',t=>{

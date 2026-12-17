@@ -1,0 +1,58 @@
+{
+  "summary": "기존 DB를 열고 중복 요청·중단된 실행·외부 발행·요약 작업을 복구해요.",
+  "dependsOn": ["execution", "notebook", "files", "patterns", "flow", "consensus", "build", "requests", "extensions", "usage", "workspaces"],
+  "adapters": [],
+  "tasks": {
+    "migrate": {
+      "title": "기존 DB 이관",
+      "at": ["backend/Migration.cs", "private void Migrate("],
+      "caller": ["features/storage/backend/Store.cs", "Migrate(locale)"],
+      "example": ["storage.test.mjs", "DB 복사본만 이관"],
+      "rule": "기존 행·기본값·외래 키를 보존하고 복사본을 두 번 열어 확인해요."
+    },
+    "identity": {
+      "title": "중복 요청",
+      "at": ["backend/StorageRules.cs", "public static bool SameInstruction("],
+      "caller": ["features/execution/backend/Queue.cs", "StorageRules.SameInstruction("],
+      "example": ["storage.test.mjs", "이전 공책의 같은 요청"],
+      "rule": "같은 ID라도 입력 출처·첨부·작업 방식이 다르면 거부해요. 첨부 대조는 Store에서 이어져요.",
+      "cases": "cases.json"
+    },
+    "recover": {
+      "title": "실행과 점유 복구",
+      "at": ["backend/Recovery.cs", "public int Recover("],
+      "caller": ["features/protocol/backend/Server.cs", "store.Recover()"],
+      "example": ["storage.test.mjs", "실행 복구가 실패하면"],
+      "rule": "승인한 판본의 검증만 재개해요. 구현 결과나 종료가 불확실하면 쓰기를 다시 시작하지 않아요."
+    },
+    "publication": {
+      "title": "외부 발행 복구",
+      "at": ["backend/StorageRules.cs", "public static string PublicationAction("],
+      "caller": ["features/requests/backend/Intake.cs", "StorageRules.PublicationAction("],
+      "example": ["storage.test.mjs", "미확인 발행은 보류"],
+      "rule": "발행 여부가 불명확하면 보류해요. 복구 과정에서 외부 서비스로 전송하지 않아요.",
+      "cases": "cases.json"
+    },
+    "summary": {
+      "title": "백그라운드 요약",
+      "at": ["backend/Background.cs", "public JObject? ClaimSummary("],
+      "caller": ["features/build/backend/BackgroundJobs.cs", "store.ClaimSummary()"],
+      "example": ["storage.test.mjs", "요약 예약을 한 번만"],
+      "rule": "예약한 설정으로 한 번만 실행하고 실패해도 이전 요약을 유지해요."
+    }
+  },
+  "regression": {
+    "test/server.test.mjs": ["재시작은 확정된 거절만", "외부 요청 수락은 동시 호출"],
+    "test/build.test.mjs": ["종료된 구현 합의는 요약 한 건을", "기존 요약 DB는", "예전 공책에서 필수", "예전 저장본이 미동의"],
+    "test/taskdesk.test.mjs": ["다른 책상의 파일, 중복 요청의 첨부 변경", "기존 DB 읽기 전용 백업"],
+    "test/store.test.mjs": [
+      "작업 흐름은 재시작과 결정 응답", "업데이트는 프로젝트", "서랍 상태는 기존 DB,", "기존 사용량을 보존해", "기존 비공개 변경본은",
+      "화면 상태는 예전 공책의", "기존 단일 질문을 보존하고", "a newly registered", "Fast와 호출별 설정이",
+      "renames and goal revisions"
+    ]
+  },
+  "browser": {
+    "test/browser-legacy.test.mjs": ["이전 공책은 C# 서버와 TypeScript 화면에서"]
+  },
+  "policies": ["backend/StorageRules.cs"]
+}

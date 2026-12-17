@@ -1,0 +1,64 @@
+{
+  "summary": "예약한 실행을 시작하고 중단 요청과 종료 확인을 구분해요.",
+  "dependsOn": ["providers"],
+  "adapters": [],
+  "tasks": {
+    "dispatch": {
+      "title": "실행 대기열",
+      "at": ["backend/RunScheduler.cs", "public void Pump("],
+      "caller": ["features/execution/backend/WorkerPool.cs", "schedule.Pump("],
+      "example": ["execution.test.mjs", "같은 좌석의 이전"],
+      "rule": "일반 실행은 실행 ID, 공동 실행은 단계 ID로 구분해요. 종료 중에는 새 작업을 꺼내지 않아요."
+    },
+    "pipeline": {
+      "title": "HTTP 제출부터 CLI 실행과 기록 복구까지",
+      "at": ["backend/Worker.cs", "private async Task Work("],
+      "caller": ["features/execution/backend/WorkerPool.cs", "new RunScheduler(Claim, Work,"],
+      "example": ["test/provider-pipeline.test.mjs", "HTTP 자동 분류와 구현은"],
+      "rule": "같은 요청을 재전송해도 분류와 구현은 한 번씩만 실행해요. 재시작 후 변경본과 사용량, 민감 정보를 가린 CLI 기록을 확인하세요."
+    },
+    "cancel": {
+      "title": "중단과 취소",
+      "at": ["backend/Stop.cs", "public async Task Cancel("],
+      "caller": ["features/api/backend/Commands.cs", "pool.Cancel("],
+      "example": ["execution.test.mjs", "중단을 먼저 기록"],
+      "rule": "중단을 먼저 저장하고 대조 실패 시 원본 점유를 유지해요.",
+      "cases": "cases.json"
+    },
+    "lease": {
+      "title": "중단과 폴더 점유",
+      "at": ["backend/ExecutionRules.cs", "public static bool HoldAfterStop("],
+      "caller": ["features/build/backend/Settlement.cs", "ExecutionRules.HoldAfterStop("],
+      "example": ["scenarios.json", "terminationPending"],
+      "rule": "중단 요청, 반영 중인 파일, 미확인 종료나 부분 적용 기록이 남으면 점유를 유지해요.",
+      "cases": "scenarios.json"
+    },
+    "result": {
+      "title": "늦은 응답과 재계획",
+      "at": ["backend/ExecutionRules.cs", "public static string Disposition("],
+      "caller": ["features/build/backend/Settlement.cs", "ExecutionRules.Disposition("],
+      "example": ["execution.test.mjs", "늦은 응답을 버리고"],
+      "rule": "시도·기준·판본·검토자가 어긋난 결과는 반영하지 않아요. 중단과 종료 미확인은 재계획보다 우선해요."
+    }
+  },
+  "regression": {
+    "test/build.test.mjs": [
+      "추가 지시 후 중단과 종료 미확인", "같은 폴더 아래의 다른 프로젝트", "모의 환경에서 추가 지시 직후 HTTP 취소",
+      "중단 대조에 Git", "최종 검토 중 추가"
+    ],
+    "test/taskdesk.test.mjs": ["종료 확인 API는", "종료 미확인 결과를 다시 저장해도", "공책만 이동, 실행"],
+    "test/consensus.test.mjs": ["재시작한 응답만"],
+    "test/provider-pipeline.test.mjs": ["HTTP 자동 분류와"],
+    "test/server.test.mjs": ["새 대화에서 명시한", "자동 분류는 별도 모델을"],
+    "test/store.test.mjs": [
+      "대기 중 취소와 분류", "새 대화 분류의 잘못된", "일감 삭제는 실행 종료와", "자동 분류 후에도 쓰기", "자동 분류와 대기 지시는",
+      "자동 분류가 고른 도구", "기존 설계 요청의 재전송은", "직접 리뷰는 구현과", "프로젝트 리뷰 두 건은", "질문에 답하면서 실행",
+      "독립 리뷰와 이어지는", "a durable question", "unconfirmed write", "claims the probed default",
+      "stale handoff"
+    ]
+  },
+  "policies": ["backend/ExecutionRules.cs"],
+  "optional": {
+    "test/build.test.mjs": ["적용 직후 중단하면", "HTTP로 추가 지시"]
+  }
+}

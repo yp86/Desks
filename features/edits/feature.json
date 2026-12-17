@@ -1,0 +1,30 @@
+{
+  "summary": "패치와 편집 구간을 같은 연산에서 만들고 네 판본을 비교해 사용자 줄을 보호해요.",
+  "dependsOn": [],
+  "adapters": [],
+  "tasks": {
+    "protect": {
+      "title": "사용자 편집 보호",
+      "at": ["backend/EditProtection.cs", "public static bool Preserves("],
+      "caller": ["features/build/backend/SubmissionScope.cs", "EditProtection.Preserves("],
+      "example": ["scenarios.json", "앞에 새 줄이 생겨도"],
+      "rule": "사용자가 지운 줄의 양 경계를 보호하고 떨어진 수정은 허용해요. 좌표를 바꾸면 diff와 mapBoundary 호출부도 확인하세요.",
+      "cases": "scenarios.json"
+    },
+    "diff": {
+      "title": "패치와 줄 좌표",
+      "at": ["backend/LineDiff.cs", "public static string? Unified("],
+      "caller": ["features/build/backend/Comparison.cs", "LineDiff.Unified(Encoding.UTF8.GetString(left"],
+      "example": ["edits.test.mjs", "연속 교체와 삭제는"],
+      "rule": "변경 없음은 빈 문자열, 한도 초과는 null이에요. 연산을 바꾸면 changedRanges와 edits.protect도 확인하세요."
+    }
+  },
+  "regression": {
+    "test/build.test.mjs": ["짧은 파일의 모든"],
+    "test/cli.test.mjs": ["리뷰 자료", "리뷰 diff", "짧은 줄"]
+  },
+  "policies": ["diff.ts", "protect.ts", "backend/LineDiff.cs", "backend/EditProtection.cs"],
+  "optional": {
+    "test/build.test.mjs": ["두 번째 외부 편집을", "삭제된 사용자 줄의", "관련 없는 수동 편집을", "외부 편집과 다른 줄을"]
+  }
+}

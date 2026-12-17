@@ -4,9 +4,10 @@ import path from 'node:path';
 import {tmpdir} from 'node:os';
 import {link,mkdir,mkdtemp,readFile,readdir,realpath,rm,unlink,writeFile} from 'node:fs/promises';
 import {setTimeout as delay} from 'node:timers/promises';
-import {git} from '../build-files.mjs';
-import {connectRepository} from '../repositories.mjs';
-import {mergeOverview,commitSelected,startMerge,getMergeConflict,resolveMerge,finishResolvedMerge,abortMerge,applyMerge,recoveredMergeHead} from '../worktree-merge-git.mjs';
+import {git} from './fixtures/build-files.mjs';
+import {Store} from './fixtures/store.mjs';
+import {connectRepository} from './fixtures/repositories.mjs';
+import {mergeOverview,commitSelected,startMerge,getMergeConflict,resolveMerge,finishResolvedMerge,abortMerge,applyMerge,recoveredMergeHead} from './fixtures/merge-git.mjs';
 
 async function fixture(t) {
   const dir = await realpath(await mkdtemp(path.join(tmpdir(),'desks-merge-git-')));
@@ -24,9 +25,10 @@ async function fixture(t) {
   }
   await commit(base,'shared','zero\n');
   await git(base,['worktree','add','-b','topic',tree,'HEAD']);
-  const store={projectFolder:()=>base,pendingRepository:()=>null,reserveRepository:()=>({id:'r',status:'pending'}),
-    finishRepository:(_,metadata)=>({type:'worktree',...metadata})};
-  const repo=await connectRepository(store,{projectId:'p',folder:tree,type:'worktree'});
+  const store=new Store(path.join(dir,'test.db'),'ko-KR');
+  const project=store.createProject({name:'project',folder:base});
+  const repo=await connectRepository(store,{projectId:project.id,folder:tree,type:'worktree',alias:'T',name:'tree'});
+  store.close();
   return {base,tree,repo,commit};
 }
 

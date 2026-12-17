@@ -4,19 +4,17 @@
 
 ![Completed notebook with the final instructions on the left and the draft, review and final reply in the history on the right.](first-notebook/00-completed-notebook.png)
 
-Write a startup guide for a project you already have. Codex will draft it, Claude will review it, and you will keep the final instructions beside the original request. The screenshots show sample data from a project called **Reading Notes**, with the app set to Korean.
+Choose a folder with a README or startup script. Codex will draft the startup guide and Claude will review it. With one CLI you can try the draft and follow the rest in the screenshots. [Installation and quick start](../README.en.md#quick-start)
 
-Choose a folder with a README or a startup script. Sign in to both CLIs to follow the handoff. With one CLI, you can try the draft step and follow the rest in the screenshots. [Installation and quick start](../README.en.md#quick-start)
+The screenshots use the Korean interface. Node.js and npm are requirements of the sample project, **Reading Notes**.
 
 ## 1. Open a notebook on your project desk
 
 In the office, choose **Create project**, browse to your project folder, then choose **Create**. If you already registered the project, open its desk. [Office on first launch](first-notebook/01-welcome.png) · [Selecting a project folder](first-notebook/02-create-project.png)
 
-Choose **New task** at the top right (the notebook with a plus sign). Name the task `Project startup guide` and choose **Create task**. [Location of the New task button](first-notebook/03-new-task.png)
+Choose **New task**. Name it `Project startup guide`, check its working folder and choose **Create task**. [Location of the New task button](first-notebook/03-new-task.png)
 
 ![The task dialog with the name and working folder filled in.](first-notebook/04-create-notebook.png)
-
-You now have two seats and an empty notebook. The draft, review and final guide will all appear here.
 
 ## 2. Ask Codex for the draft
 
@@ -28,13 +26,13 @@ Paste the following into the composer and choose **Send**. [First request in the
 
 > Read the README and startup scripts. Write down what I need, how to start the project, and what I should see when it is running.
 
-Read Codex’s draft in the notebook. In the example it lists prerequisites, a command and a way to check the result. Consider whether someone opening the project for the first time could follow those instructions.
+Check the prerequisites and launch command in the draft.
 
 ![Codex lists Node.js and npm as prerequisites and suggests running npm start.](first-notebook/07-codex-draft.png)
 
 ## 3. Hand the notebook to Claude
 
-Select the notebook at the Codex seat. Choose the review action at Claude’s seat. Claude starts immediately with your original request and the draft.
+Select the notebook at the Codex seat. Choose **Assign Review** at Claude’s seat. Claude starts immediately with your original request and the draft.
 
 ![The review action at Claude’s seat after selecting the notebook.](first-notebook/08-handoff.png)
 
@@ -62,6 +60,4 @@ The task now shows as complete. You can return to the notebook to read the draft
 
 ## What to try next
 
-- To choose between different approaches, compare both proposals and their cross-reviews. [Compare directions](USER-GUIDE.en.md#compare-directions)
-- Before implementation, have both agents work towards the same version of a design. [Design agreement](USER-GUIDE.en.md#design-agreement)
-- In a Git project, assign implementation and review against an agreed plan. [Implementation agreement](USER-GUIDE.en.md#implementation-agreement)
+[Compare directions](USER-GUIDE.en.md#compare-directions) · [Design agreement](USER-GUIDE.en.md#design-agreement) · [Implementation agreement](USER-GUIDE.en.md#implementation-agreement)

@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,rename,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {Store} from '../store.mjs';
-import {git} from '../build-files.mjs';
-import {connectRepository} from '../repositories.mjs';
+import {Store} from './fixtures/store.mjs';
+import {git} from './fixtures/build-files.mjs';
+import {connectRepository} from './fixtures/repositories.mjs';
 
 const providers={codex:{available:true},claude:{available:true}};
 async function roots(t) {

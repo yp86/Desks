@@ -1,0 +1,31 @@
+{
+  "summary": "실행 전후 변경본을 수집하고, 기존 공책과 새 패치를 같은 화면에 표시해요.",
+  "dependsOn": ["edits", "files"],
+  "adapters": [],
+  "tasks": {
+    "view": {
+      "title": "변경본 표시",
+      "at": ["view.ts", "export function renderSnapshot"],
+      "caller": ["features/screen/app.ts", "renderSnapshot(artifacts"],
+      "example": ["view.test.mjs", "과거 변경본의 추가"],
+      "rule": "diff와 전후 본문 모두 지원해요. 빈 문자열과 누락을 구분하고 HTML을 이스케이프하세요. 형식 변경 시 수집부와 /api/entry도 확인하세요."
+    },
+    "git": {
+      "title": "Git 원본 조회",
+      "at": ["backend/GitBaseline.cs", "internal async Task<Baseline> Read("],
+      "caller": ["features/snapshot/backend/Changes.cs", "reader.Read(spec,"],
+      "example": ["backend.test.mjs", "하위 폴더의 변경 자료"],
+      "rule": "누락·생략·빈 파일을 구분하고 일괄 조회에 실패하면 개별 Git 조회로 다시 시도해요. 원본은 수정하지 않아요."
+    }
+  },
+  "regression": {
+    "test/cli.test.mjs": [
+      "Git 변경본", "최초 커밋", "128 KiB", "변경본 본문", "변경본은 처음", "일반 작업에서 긴 변경",
+      "독립 리뷰는 원래 자료와", "프로젝트 리뷰는 검토"
+    ]
+  },
+  "policies": ["view.ts"],
+  "browser": {
+    "test/browser.test.mjs": ["구현 결과 옆에서 그", "독립 리뷰를 담당자에게"]
+  }
+}

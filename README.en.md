@@ -12,31 +12,38 @@
 
 </div>
 
-Ask Codex to implement a feature, then hand the notebook to Claude for review. Claude can read your original request and the changes Codex made. You can follow the review without copying instructions or diffs between terminals.
-
-A **project desk** represents a folder on your PC. Give each task its own **notebook** to keep its instructions, decisions, replies and file changes together.
+Open a **desk** for each project folder and a **notebook** for each task. Hand a result from Codex to Claude for review. Claude can read both your original request and the saved changes.
 
 ![Claude proposes a reading-status filter for a sample book collection, and Codex agrees to the design.](docs/work-notebook.png)
 
 *Design agreement in the Reading Notes example project. The screenshots use the Korean interface.*
 
+## Changes since the first release
+
+- The server now runs on C# and .NET 10. The TypeScript interface comes prebuilt, so Desks can start without Node.js.
+- Multiple notebooks can review the same project folder at once. Implementation waits for reviews in overlapping folders to finish.
+- If the connection drops after you send a request, Desks checks whether the server received it using the original request ID and attachments. If a process may still be running, the next implementation in that folder waits for confirmation that it stopped.
+
+**Before updating**, quit Desks from the system tray, stop any console server and [back up your notebooks and archived files together](docs/USER-GUIDE.en.md#storage-and-recovery). The new version opens your existing notebooks in place.
+
 ## Quick start
 
 ### Requirements
 
-- Windows (tested on Windows 11), [Node.js 22.17 or later](https://nodejs.org/) and Git.
-- The Windows app uses the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and [Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
+- Windows (tested on Windows 11), Git, the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and [Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
 - Sign in to [Codex CLI](https://developers.openai.com/codex/cli/) with `codex login`, or to [Claude Code](https://code.claude.com/docs/en/overview) with `claude auth login`. One CLI is enough to start a notebook. To compare proposals or ask the two agents to reach agreement, sign in to both.
 
 ### Run Desks
 
-Clone the repository or extract its ZIP. In the folder containing `package.json`, run the following command. There are no npm dependencies to install.
+Clone the repository or extract the ZIP and double-click [Desks.cmd](Desks.cmd). The first launch restores NuGet packages and builds the Windows app and C# server. The repository includes the compiled TypeScript interface.
+
+For a browser session, run this command at the repository root. Open the address printed by the server, normally `http://127.0.0.1:43817`. Press **Ctrl+C** in that console to stop it.
 
 ```powershell
-npm start
+dotnet run --project features/api/backend/Desks.Server.csproj -c Release --no-launch-profile
 ```
 
-You can also double-click [Desks.cmd](Desks.cmd). The first launch builds the Windows app and retrieves WebView2 from NuGet. For the browser interface, run `npm run serve` and open `http://127.0.0.1:43817`.
+Desks runs without Node.js or an npm install. Development, tests and the optional `desks-local` bridge use Node.js 22.17 or later. Your project or an npm-installed AI CLI may have its own requirements. See the [development guide](docs/DEVELOPMENT.en.md).
 
 ### Start your first notebook
 
@@ -44,37 +51,36 @@ You can also double-click [Desks.cmd](Desks.cmd). The first launch builds the Wi
 2. Choose **Place notebook** at the Codex or Claude seat.
 3. Enter “Read the README and startup scripts. How do I run this project for the first time?” and choose **Send**. The reply appears in the notebook.
 
-The illustrated tutorial takes that first reply through review, revision and completion. [Your first notebook](docs/FIRST-NOTEBOOK.en.md)
+[Illustrated guide to the first notebook and review](docs/FIRST-NOTEBOOK.en.md)
 
 > [!IMPORTANT]
 > An implementation task can edit files in the selected folder. Commit work you want to preserve before assigning it.
 
 ## Collaboration modes
 
-| Mode | What you get | Edits project files as part of the task? |
-|---|---|---|
-| Compare directions | Two proposals, a review of each by the other agent, and a recommendation | No |
-| Design agreement | A design both agents have agreed to, or a record of outstanding disagreements | No |
-| Implementation agreement | Code changes against an agreed plan, reviewed by the other agent. Requires a Git project. | Yes |
+Choose **Work mode** in the composer. [Mode guide](docs/USER-GUIDE.en.md#collaboration-modes)
+
+| Goal | Choice |
+|---|---|
+| Read two proposals and their cross-reviews | Compare directions |
+| Compare two short answers before seeing their authors | Pick blind |
+| Get a design both agents accept | Design agreement |
+| Plan, implement and review changes in a Git working folder | Implementation agreement |
+| Get a fresh opinion or compare two reviews issue by issue | Independent review · Consensus review |
+| Save a sequence of up to five steps and assign each to an agent | Add flow |
 
 ### Working in a notebook
 
-- **Hand off a result.** Give the other seat the notebook to review the last answer or implement it.
-- **Share or reference work.** Copy a reply or notebook as Markdown, or save it with its images. Type `#` and select another notebook to reference its contents as they stood when you sent the instruction. [Export a notebook](docs/USER-GUIDE.en.md#export-a-notebook) · [Reference another notebook](docs/USER-GUIDE.en.md#reference-another-notebook)
-- **Review a saved change.** Desks records Git changes from ordinary implementation so a reviewer can inspect the version the author actually produced.
-- **Make decisions.** Answer an agent’s question to resume work. Save decisions at project level when they should apply to subsequent tasks.
-- **Adjust a running task.** Send more instructions, queue the next turn, or stop and restart with a different instruction.
-- **Provide context.** Attach images, PDFs, text or code, register reference folders, or type `$` to select a skill. Codex needs `pdftotext` to read PDF text.
-
-### While the agents work
-
-Close the window to keep running in the tray. The optional mini bar shows new replies and decisions that need your attention. Desks records notebook history and interrupted runs. You can also inspect weekly quota remaining, tokens per CLI call and estimated API costs where the CLI supplies sufficient data. The interface supports English and Korean.
+- Type `#` to [reference another notebook](docs/USER-GUIDE.en.md#reference-another-notebook) or `$` to choose a skill. Attach images, PDFs, text or code. Codex needs `pdftotext` to read PDF text.
+- Implement changes concurrently in separate [worktrees](docs/USER-GUIDE.en.md#repositories) and apply a verified commit to the default folder.
+- Add instructions during a run or queue the next turn. Close the window to continue in the tray. Notifications and the mini bar show when you need to respond.
+- Check tokens and cost estimates per call, see weekly quota remaining and [export a notebook as Markdown](docs/USER-GUIDE.en.md#export-a-notebook).
 
 ## Data and permissions
 
 - The server listens on `127.0.0.1`. On Windows, notebooks and attachments are stored under `%LOCALAPPDATA%\Desks`. [Storage and recovery](docs/USER-GUIDE.en.md#storage-and-recovery)
 - Each CLI uses the account you signed in with. Requests, relevant notebook history, attachments and project files read by the agent may reach that provider and count towards your account usage.
-- Ordinary implementation works directly in the project folder. Implementation agreement edits a working copy and applies submitted changes to the original. Chat, design and review may run shell commands for inspection and tests. Their role instructions restrict edits, but do not enforce read-only filesystem access. [Architecture and security boundaries](docs/ARCHITECTURE.en.md#security-boundaries)
+- Ordinary implementation edits the notebook’s working folder directly. Implementation agreement applies submitted changes from a working copy. Chat and design instruct the agent to avoid edits. For ordinary notebook and project reviews, Codex runs read-only and Claude’s shell commands are restricted to inspection. Claude hooks and skill commands can still write files. [Execution permissions](docs/ARCHITECTURE.en.md)
 
 ## Documentation
 

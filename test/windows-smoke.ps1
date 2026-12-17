@@ -1,4 +1,4 @@
-# Run after a Release build, with Desks closed.
+# Run after Release builds of desktop and test/backend, with Desks closed.
 $ErrorActionPreference = 'Stop'
 $exe = (Resolve-Path "$PSScriptRoot/../desktop/bin/Release/net10.0-windows/Desks.exe").Path
 if ((Get-Process Desks -ErrorAction SilentlyContinue) -or
@@ -31,11 +31,11 @@ public class DeskSmokeWindow {
     [DllImport("user32",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string name);
 }
 '@
-function Wait-For($description, [scriptblock]$condition) {
+function Wait-For($description, [scriptblock]$condition, [int]$interval = 150) {
     $deadline = [DateTime]::UtcNow.AddSeconds(40)
     do {
         if (& $condition) { return }
-        Start-Sleep -Milliseconds 150
+        Start-Sleep -Milliseconds $interval
     } while ([DateTime]::UtcNow -lt $deadline)
     throw "$description 시간 초과"
 }
@@ -67,12 +67,21 @@ function Invoke-TrayCommand($app, $icon, $command = 'Quit Desks') {
 }
 
 $tmp = [IO.Directory]::CreateTempSubdirectory('desks-window-').FullName
-$start = [Diagnostics.ProcessStartInfo]::new($exe)
-$start.UseShellExecute = $false
-$start.Environment['LOCALAPPDATA'] = $tmp
-$start.Environment['WEBVIEW2_USER_DATA_FOLDER'] = Join-Path $tmp 'WebView2'
-$process = [Diagnostics.Process]::Start($start)
+$process = $null
 try {
+    # The window test needs neither a signed-in provider nor a CLI update.
+    $dotnet = (Get-Command dotnet.exe -CommandType Application | Select-Object -First 1).Source
+    $probe = (Resolve-Path "$PSScriptRoot/backend/bin/Release/net10.0/Desks.Probe.dll").Path
+    $start = [Diagnostics.ProcessStartInfo]::new($exe)
+    $start.UseShellExecute = $false
+    $start.Environment['PATH'] = (Split-Path -Parent $dotnet) + ';' + [Environment]::SystemDirectory
+    $start.Environment['DESKS_NO_PROVIDERS'] = '1'
+    if (!$env:NUGET_PACKAGES) { $start.Environment['NUGET_PACKAGES'] = Join-Path $env:USERPROFILE '.nuget\packages' }
+    foreach ($name in 'USERPROFILE','HOME','APPDATA','LOCALAPPDATA','CODEX_HOME','CLAUDE_CONFIG_DIR') {
+        $start.Environment[$name] = $tmp
+    }
+    $start.Environment['WEBVIEW2_USER_DATA_FOLDER'] = Join-Path $tmp 'WebView2'
+    $process = [Diagnostics.Process]::Start($start)
     $firstTitle = if ([Globalization.CultureInfo]::CurrentUICulture.TwoLetterISOLanguageName -eq 'ko') { '사무실 · Desks' } else { 'Office · Desks' }
     Wait-For 'Windows 표시 언어로 사무실 표시' { $process.Refresh(); $process.MainWindowTitle -eq $firstTitle }
     foreach ($language in @('ko', 'en')) {
@@ -94,27 +103,12 @@ try {
         if ((Invoke-RestMethod 'http://127.0.0.1:43817/api/health').app -ne 'Desks') { throw '서버 연결 실패' }
         if ($command -eq 0xF020) {
             # Finish two notebooks before one state refresh, so both notices arrive together.
-            $seed = @'
-import { Store } from './store.mjs';
-import path from 'node:path';
-const folder=process.argv[2];
-const store=new Store(path.join(folder,'Desks','desks.sqlite'));
-try {
-    const project=store.createProject({name:'Tray',folder});
-    for(const name of ['First notice','Second notice']){
-        const task=store.createTask({projectId:project.id,name});
-        store.submit({deskId:task.id,provider:'claude',purpose:'design',prompt:'test',requestId:crypto.randomUUID()});
-        store.finish(store.claim().id,{text:'finished'});
-        console.log(task.id);
-    }
-} finally {store.close();}
-'@
-            Push-Location "$PSScriptRoot/.."
-            try { $taskIds = @($seed | node --input-type=module - $tmp); if ($LASTEXITCODE) { throw '알림 테스트 데이터 준비 실패' } }
-            finally { Pop-Location }
+            $taskIds = @(& $dotnet $probe --seed-notices $tmp)
+            if ($LASTEXITCODE -or $taskIds.Count -ne 2) { throw '알림 테스트 데이터 준비 실패' }
             $taskId = $taskIds[0]
             $null = Invoke-RestMethod 'http://127.0.0.1:43817/api/updateDesk' -Method Post -ContentType 'application/json' -Body (@{deskId=$taskId;name='First notice'} | ConvertTo-Json)
-            Wait-For '첫 알림 클릭으로 창 복원' {
+            # Windows can dismiss the first balloon before a normal polling interval.
+            Wait-For '첫 알림 클릭으로 창 복원' -interval 1 -condition {
                 if ([DeskSmokeWindow]::IsWindowVisible($window)) { return $true }
                 [void][DeskSmokeWindow]::PostMessage($iconOwner,$trayMessage,1,0x405) # NIN_BALLOONUSERCLICK
                 return $false
@@ -170,8 +164,10 @@ try {
     }
     '사무실, 트레이 알림과 복원, 지연된 종료와 같은 공책 즉시 재실행, 재종료 통과'
 } finally {
-    if (!$process.HasExited) { $process.Kill(); $process.WaitForExit() }
-    $process.Dispose()
+    if ($null -ne $process) {
+        if (!$process.HasExited) { $process.Kill(); $process.WaitForExit() }
+        $process.Dispose()
+    }
     $target = (Resolve-Path -LiteralPath $tmp).Path
     if ([IO.Path]::GetDirectoryName($target) -eq [IO.Path]::GetTempPath().TrimEnd('\') -and
         [IO.Path]::GetFileName($target).StartsWith('desks-window-')) {

@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {mkdir,mkdtemp,readFile,realpath,rename,rm,rmdir,writeFile} from 'node:fs/promises';
 import {setTimeout as delay} from 'node:timers/promises';
 import {DatabaseSync} from 'node:sqlite';
-import {git} from '../build-files.mjs';
+import {git} from './fixtures/build-files.mjs';
 import {startDesks} from './fixtures/korean-desks.mjs';
 
 async function until(check,message) {
@@ -149,6 +149,51 @@ test('HTTP merge blocks live answers on either folder and queues both until veri
   assert.equal(state.overview.base.head,checkingSha);
   assert.ok(state.session.remaining.some(r=>r.path==='local.md'));
   assert.equal(await readFile(path.join(f.base,'local.md'),'utf8'),'사용자 초안');
+});
+
+test('HTTP merge blocks active blind drafts, leaves idle comparisons open, and queues retries behind the merge',async t=>{
+  const writing=barrier(),calls=[];
+  const f=await fixture(t,{execute:async({run})=>{
+    const {provider,prompt,joint:{attempt}}=run;
+    calls.push({provider,prompt,attempt});
+    if(prompt==='다시 받을 비교' && provider==='claude' && attempt===1){
+      await writing.promise;
+      return {status:'failed',text:'응답 실패'};
+    }
+    return {text:'제안한 문구\n문구를 고른 이유예요.'};
+  }});
+  f.gates.push(writing);
+  const startComparison=async name=>{
+    const task=await f.task(name,f.ids.repositoryId);
+    const placed=await f.post('move',{deskId:task.id,provider:'codex',expectedOwner:null,revision:0});
+    const {runId}=await f.post('startBlindChoice',{deskId:task.id,provider:'codex',expectedOwner:'codex',
+      revision:placed.revision,prompt:name,requestId:crypto.randomUUID()});
+    return {deskId:task.id,runId};
+  };
+  const state=async ({deskId,runId})=>{
+    const s=await f.get('state',{deskId});
+    return {task:s.tasks.find(task=>task.id===deskId),run:s.runs.find(run=>run.id===runId),
+      choice:s.blindChoices.find(choice=>choice.runId===runId)};
+  };
+  const waiting=await startComparison('선택할 비교');
+  const ready=await until(async()=>{const s=await state(waiting);return s.choice.status==='ready' && s;},'두 답 도착');
+  await f.post('defer',{deskId:waiting.deskId,revision:ready.task.revision,deferred:true});
+  const failed=await startComparison('다시 받을 비교');
+  await until(()=>calls.some(c=>c.prompt==='다시 받을 비교' && c.provider==='claude'),'Claude 답 작성 시작');
+  await assert.rejects(f.start(),/다시 받을 비교/);
+  writing.release();
+  await until(async()=>!(await f.view()).blockers.length,'실행 완료 뒤 합치기 허용');
+  assert.equal((await state(failed)).choice.status,'failed');
+  await f.start();
+  assert.equal((await state(waiting)).run.mergeWait,undefined);
+  assert.equal((await state(failed)).run.mergeWait,undefined);
+  await f.post('retryBlindChoice',{runId:failed.runId});
+  assert.equal((await state(failed)).run.mergeWait,'합치기가 끝나면 시작해요');
+  assert.equal(calls.filter(c=>c.prompt==='다시 받을 비교').length,2);
+  await f.act('end',(await f.view()).session);
+  const retried=await until(async()=>{const s=await state(failed);return s.choice.status==='ready' && s;},'합치기 종료 뒤 재시도');
+  assert.equal(retried.run.mergeWait,undefined);
+  assert.deepEqual(calls.filter(c=>c.prompt==='다시 받을 비교' && c.attempt>1).map(c=>c.provider),['claude']);
 });
 
 test('HTTP merge keeps selected worktree commit when ending, detects switched base and remerges new commits',async t=>{

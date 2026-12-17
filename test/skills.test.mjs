@@ -4,9 +4,9 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { executeRun } from '../cli.mjs';
-import { Store } from '../store.mjs';
-import { skillReport } from '../public/consensus-view.js';
+import { executeRun } from './fixtures/cli.mjs';
+import { Store } from './fixtures/store.mjs';
+import { skillReport } from '../generated/consensus/consensus-view.js';
 
 const final = {status:'completed',text:'완료',question:'',options:[]};
 const threadId = 'a0aa0000-1111-2222-3333-444444444444';
@@ -109,7 +109,7 @@ test('Claude가 Bash로 SKILL.md를 읽으면 묶인 명령이어도 설명서 �
 });
 
 for (const [label,codex] of codexPaths) {
-  test('Codex '+label+'는 성공한 SKILL.md 읽기에서 스킬 이름을 얻는다',async t=>{
+  test('Codex는 성공한 SKILL.md 읽기에서 스킬 이름을 얻는다 · '+label,async t=>{
     const root = await sandbox(t);
     assert.deepEqual(await codex(root,[
       {command:"cat /home/me/.codex/skills/posix/SKILL.md"},
@@ -122,7 +122,7 @@ for (const [label,codex] of codexPaths) {
     ]),['posix','quoted','windows','escaped','moved','한글 스킬','one','two'].map(name=>'read '+name));
   });
 
-  test('Codex '+label+'는 복합 명령에서 성공이 확인된 읽기만 기록한다',async t=>{
+  test('Codex는 복합 명령에서 성공이 확인된 읽기만 기록한다 · '+label,async t=>{
     const root = await sandbox(t), ps = script => 'powershell.exe -NoProfile -Command "'+script+'"', sh = script => "bash -lc '"+script+"'";
     assert.deepEqual(await codex(root,[
       {command:sh('cat a/no1/SKILL.md; cat a/last/SKILL.md')},
@@ -148,7 +148,7 @@ for (const [label,codex] of codexPaths) {
     ].map(command=>({command,output:'done'}))),[]);
   });
 
-  test('Codex '+label+'는 복합 명령 출력에서 읽은 스킬 문서를 확인해 기록한다',async t=>{
+  test('Codex는 복합 명령 출력에서 읽은 스킬 문서를 확인해 기록한다 · '+label,async t=>{
     const root = await sandbox(t);
     const read = 'Get-Content -Encoding UTF8 C:/skills/ponytail/SKILL.md';
     const output = '이전 검색 결과\r\n---\r\nname: ponytail\r\ndescription: >\r\n  Skill instructions.\r\n---\r\n\r\n# Ponytail\r\n\r\n M server.mjs\r\n';
@@ -165,7 +165,7 @@ for (const [label,codex] of codexPaths) {
     ]),[]);
   });
 
-  test('Codex '+label+'는 줄바꿈으로 이어진 && 읽기와 빈 줄 뒤의 읽기를 기록한다',async t=>{
+  test('Codex는 줄바꿈으로 이어진 && 읽기와 빈 줄 뒤의 읽기를 기록한다 · '+label,async t=>{
     const root = await sandbox(t);
     assert.deepEqual(await codex(root,[
       {command:"bash -lc 'test -f a/joined/SKILL.md &&\n\n  cat a/joined/SKILL.md'"},
@@ -173,7 +173,7 @@ for (const [label,codex] of codexPaths) {
     ]),['read joined','read later']);
   });
 
-  test('Codex '+label+'는 리터럴 경로의 File.ReadAllText 읽기를 기록한다',async t=>{
+  test('Codex는 리터럴 경로의 File.ReadAllText 읽기를 기록한다 · '+label,async t=>{
     const root = await sandbox(t), ps = script => 'powershell.exe -NoProfile -Command "'+script+'"';
     const read = (file,type='System.IO.File') => '['+type+"]::ReadAllText('"+file+"')";
     assert.deepEqual(await codex(root,[
@@ -195,7 +195,7 @@ for (const [label,codex] of codexPaths) {
     assert.deepEqual(await codex(root,[{command:ps(call),exitCode:1},{command:ps(call),started:true}]),[]);
   });
 
-  test('Codex '+label+'는 이스케이프된 공백을 한 경로로 읽는다',async t=>{
+  test('Codex는 이스케이프된 공백을 한 경로로 읽는다 · '+label,async t=>{
     const root = await sandbox(t);
     assert.deepEqual(await codex(root,[
       {command:String.raw`cat /home/me/.codex/skills/My\ Skill/SKILL.md`},
@@ -208,12 +208,12 @@ for (const [label,codex] of codexPaths) {
     ]),['My Skill','My Skill','Quoted Skill','Moved Skill','Tick Skill','plain'].map(name=>'read '+name));
   });
 
-  test('Codex '+label+'는 실행 폴더를 기준으로 상대 경로의 스킬을 한 번 기록한다',async t=>{
+  test('Codex는 실행 폴더를 기준으로 상대 경로의 스킬을 한 번 기록한다 · '+label,async t=>{
     const root = await sandbox(t);
     assert.deepEqual(await codex(root,[{command:'cat ./SKILL.md'}]),['read '+path.basename(root)]);
   });
 
-  test('Codex '+label+'는 시작·실패·검색·출력에만 나온 경로를 기록하지 않는다',async t=>{
+  test('Codex는 시작·실패·검색·출력에만 나온 경로를 기록하지 않는다 · '+label,async t=>{
     const root = await sandbox(t), file = '/home/me/skills/x/SKILL.md';
     assert.deepEqual(await codex(root,[
       {command:'cat '+file,started:true},
@@ -348,6 +348,11 @@ test('스킬 기록은 AI·종류·이름으로 묶이고 실행별로 나뉘며
   assert.equal(view.activityCount,2);
   assert.equal(view.latestActivity,'확인하는 중');
   assert.deepEqual(view.skillNames.sort(),['pdf','review']);
+  // An unconfirmed exit keeps its last activity and time for the task list.
+  f.store.db.prepare("UPDATE runs SET status='uncertain' WHERE id=?").run(first.id);
+  const unsure=f.store.snapshot({summaries:true,compact:true}).runs.find(r=>r.id===first.id);
+  assert.equal(unsure.latestActivity,'확인하는 중');assert.ok(Date.parse(unsure.latestActivityAt));
+  f.store.db.prepare("UPDATE runs SET status='running' WHERE id=?").run(first.id);
 
   f.store.finish(first.id,{text:'완료'});
   f.store.skill(first,{kind:'read',name:'late'});

@@ -7,10 +7,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { startDesks } from './fixtures/korean-desks.mjs';
-import { Store } from '../store.mjs';
-import { notebookPrompt } from '../cli.mjs';
-import { acceptIssues, agreedText, ledgerSummary, mergeIssues, stageFields } from '../consensus.mjs';
-import { consensusLabel, consensusNotice, consensusSeat, consensusStatus } from '../public/consensus-view.js';
+import { Store } from './fixtures/store.mjs';
+import { notebookPrompt } from './fixtures/notebook.mjs';
+import { acceptIssues, agreedText, ledgerSummary, mergeIssues, stageFields } from './fixtures/consensus.mjs';
+import { consensusLabel, consensusNotice, consensusSeat, consensusStatus } from '../generated/consensus/consensus-view.js';
 
 const probe=async()=>({codex:{available:true},claude:{available:true}});
 const issue=(id,move,extra={})=>({id,topic:id+' 주제',position:move+' 입장',move,reason:'이유',evidence:[],...extra});
@@ -755,7 +755,7 @@ test('채택된 설계 카드에서 선택 메뉴를 거치지 않고 해당 설
   assert.equal(await shortcut.getAttribute('data-id'),refId);await shortcut.click();
   const response=await accepted,body=response.request().postDataJSON();
   assert.equal(response.status(),200);
-  assert.equal(body.prompt,'채택한 설계를 구현해 주세요.');
+  assert.equal(body.prompt,'채택한 설계 「v1」를 기준으로 구현 합의를 시작해 주세요. 작업 단위와 확인 기준을 정한 뒤 구현해 주세요.');
   assert.equal(await message.inputValue(),'따로 보낼 초안');
   assert.equal(await page.getByRole('dialog').count(),0);
   const state=await f.state();
@@ -1006,7 +1006,7 @@ test('브라우저에서 합의모드 시작, 좌석 진행, 쟁점 결정, 미�
   const gates=[1,2,3,4].map(()=>Promise.withResolvers());
   const f=await fixture(t,async run=>{
     await gates[run.joint.turn-1].promise;
-    if(run.joint.turn===1) return revise(run,[issue('I1','needsUser'),issue('I2','change')]);
+    if(run.joint.turn===1) return revise(run,[issue('I1','needsUser'),issue('I3','needsUser'),issue('I2','change')]);
     return revise(run,run.joint.turn===3?[issue('I2','agree')]:[]);
   },{opening:[issue('I2','change')]});
   const {chromium}=createRequire(import.meta.url)(process.env.DESKS_PLAYWRIGHT);
@@ -1052,12 +1052,30 @@ test('브라우저에서 합의모드 시작, 좌석 진행, 쟁점 결정, 미�
   await seat('codex','쟁점 결정 대기');await seat('claude','쟁점 결정 대기');
   await meter.getByText(/최근: Codex의 I2 입장 변경/).waitFor();
   await pose('codex','question');await pose('claude','question');
+  const issueButton=page.locator('#decisionPrompt').getByRole('button',{name:'쟁점 결정하기'});
+  await issueButton.waitFor();
   assert.equal(await page.getByRole('button',{name:'쟁점 결정하기'}).count(),1);
-  await meter.getByRole('button',{name:'쟁점 결정하기'}).click();
+  assert.equal(await meter.getByRole('button',{name:'쟁점 결정하기'}).count(),0);
+  const decisionPrompt=page.locator('#decisionPrompt');
+  await decisionPrompt.getByText('쟁점 2건 결정 필요',{exact:true}).waitFor();
+  for(const size of [{width:390,height:800},{width:1280,height:850}]){
+    await page.setViewportSize(size);
+    const box=await issueButton.boundingBox();
+    assert.ok(box && box.y>=0 && box.y+box.height<=size.height && box.x+box.width<=size.width,`${size.width}px에서 쟁점 결정하기가 화면 안에 보여야 한다`);
+  }
+  await issueButton.focus();
+  await page.keyboard.press('Enter');
   const group=page.getByRole('group',{name:'I1 I1 주제'});
   await group.getByRole('button',{name:'Codex 입장으로'}).click();
   assert.equal(await group.getByLabel('결정').inputValue(),'needsUser 입장');
   await page.getByRole('button',{name:'결정 보내기',exact:true}).click();
+  await decisionPrompt.getByText('쟁점 1건 결정 필요',{exact:true}).waitFor({timeout:5000});
+  await issueButton.click();
+  const remainingIssue=page.getByRole('group',{name:'I3 I3 주제'});
+  await remainingIssue.getByRole('button',{name:'Codex 입장으로'}).click();
+  assert.equal(await group.count(),0);
+  await page.getByRole('button',{name:'결정 보내기',exact:true}).click();
+  await issueButton.waitFor({state:'hidden'});
   await seat('claude','v2 응답 중 · 응답 2/3턴');
   assert.deepEqual(await workingDot('claude'),{width:'5px',height:'5px',color:'rgb(181, 83, 44)',animation:'pulse'});
   gates[1].resolve();

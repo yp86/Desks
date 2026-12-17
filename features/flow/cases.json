@@ -1,0 +1,10 @@
+{
+  "resume": [
+    {"id": "next", "input": {"flow": {"steps": [{}, {}], "stepIndex": 0}, "run": {"status": "completed"}}, "expected": "next"},
+    {"id": "stopped", "input": {"flow": {"steps": [{}, {}], "stepIndex": 0, "stopped": true}, "run": {"status": "failed"}}, "expected": null},
+    {"id": "last", "input": {"flow": {"steps": [{}, {}], "stepIndex": 1}, "run": {"status": "completed"}}, "expected": null},
+    {"id": "uncertain", "input": {"flow": {"steps": [{}, {}], "stepIndex": 0}, "run": {"status": "uncertain"}}, "expected": null},
+    {"id": "retry", "input": {"flow": {"steps": [{}, {}], "stepIndex": 0}, "run": {"status": "failed"}}, "expected": "retry"},
+    {"id": "stop-after", "input": {"flow": {"steps": [{}, {}], "stepIndex": 0, "stopAfterStep": true}, "run": {"status": "completed"}}, "expected": null}
+  ]
+}

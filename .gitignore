@@ -12,6 +12,10 @@
 
 # 테스트·도구 산출물
 node_modules/
+__pycache__/
+/rust/target/
+/features/*/backend/bin/
+/features/*/backend/obj/
 .env.local
 *.log
 
@@ -19,3 +23,9 @@ node_modules/
 Thumbs.db
 Desktop.ini
 .DS_Store
+
+/test/backend/bin/
+/test/backend/obj/
+
+/tools/analysis/bin/
+/tools/analysis/obj/

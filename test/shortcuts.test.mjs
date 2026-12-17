@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createShortcuts} from '../public/shortcuts.js';
-import {shortcutCommands,shortcutBindings} from '../public/shortcut-catalog.js';
+import {createShortcuts} from '../generated/shortcuts/shortcuts.js';
+import {shortcutCommands,shortcutBindings} from '../generated/shortcuts/shortcut-catalog.js';
 
 test('실제 단축키 등록부의 모든 기본키가 충돌 없이 등록된다', () => {
   const registry = createShortcuts(shortcutCommands, shortcutBindings, {desktop: true});

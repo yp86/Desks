@@ -1,0 +1,48 @@
+{
+  "summary": "호출 단위의 기록, 실행·공책별 집계와 주간 사용량 캐시를 분리해요.",
+  "dependsOn": ["consensus", "flow", "language", "notebook", "protocol"],
+  "adapters": [],
+  "tasks": {
+    "record": {
+      "title": "호출 기록과 공개 범위",
+      "at": ["backend/UsageEvents.cs", "internal static Action<JObject> Recorder("],
+      "caller": ["features/execution/backend/WorkerPool.cs", "Recorder(id, stage,"],
+      "example": ["usage.test.mjs", "블라인드 호출은"],
+      "rule": "블라인드 응답을 고르기 전에는 모델별 호출을 공개하지 않아요."
+    },
+    "totals": {
+      "title": "중복 계상과 집계",
+      "at": ["backend/UsageLedger.cs", "public void RecordUsage("],
+      "caller": ["features/execution/backend/WorkerPool.cs", "store.RecordUsage,"],
+      "example": ["usage.test.mjs", "호출별 최종 기록은"],
+      "rule": "호출 ID별 실행 중 기록만 갱신하고 캐시 입력을 총 토큰에 두 번 더하지 않아요."
+    },
+    "weekly": {
+      "title": "주간 사용량 조회",
+      "at": ["backend/Weekly.cs", "private Task<JObject> WeeklyUsage("],
+      "caller": ["features/api/backend/Routes.cs", "await WeeklyUsage("],
+      "example": ["usage.test.mjs", "같은 주간 사용량"],
+      "rule": "동시 요청은 하나의 조회를 공유하고 사용할 수 없는 공급자는 제외해요."
+    },
+    "activity": {
+      "title": "상세 활동과 사용량",
+      "at": ["activity-view.ts", "function updateOutput("],
+      "example": ["test/browser-usage.test.mjs", "상세 활동은 사용량 없는 차례"],
+      "caller": ["features/screen/app.ts", "updateOutput(task);announceConsensus("],
+      "rule": "상세 활동과 CLI 출력을 분리하고 공책 전환 뒤에는 이전 실행의 결과를 무시해요."
+    }
+  },
+  "regression": {
+    "test/invocation-usage.test.mjs": [
+      "Claude는 재개한 프로세스", "Codex app-server는 재개한", "Codex exec의", "Claude 새 세션에서는",
+      "자동 분류와 요약도"
+    ],
+    "test/server.test.mjs": ["CLI 출력 API는", "상세 활동의 사용량은", "종료하면 진행 중인"],
+    "test/skills.test.mjs": ["스킬 기록은 AI·종류·이름으로", "하위 에이전트 호출은", "하위 에이전트 호출 설명은"],
+    "test/store.test.mjs": ["일감 누적 사용량은", "자동 기록에는 생성"],
+    "test/weekly-usage.test.mjs": ["계정 전체의 7일 사용률만", "주간 사용량 조회는"]
+  },
+  "browser": {
+    "test/browser-usage.test.mjs": ["상세 활동은 사용량 없는 차례", "사무실 카드는 Claude", "실제 호출 중에만 좌석과"]
+  }
+}

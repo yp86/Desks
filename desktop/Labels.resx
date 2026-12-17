@@ -6,9 +6,11 @@
   <resheader name="writer"><value>System.Resources.ResXResourceWriter, System.Windows.Forms</value></resheader>
   <data name="OfficeTitle" xml:space="preserve"><value>Desks · Office</value></data>
   <data name="OpeningOffice" xml:space="preserve"><value>Opening the office…</value></data>
+  <data name="CheckingCliUpdates" xml:space="preserve"><value>Checking CLI updates…</value></data>
   <data name="OpenDesks" xml:space="preserve"><value>Open Desks</value></data>
   <data name="Office" xml:space="preserve"><value>Office overview</value></data>
   <data name="ReloadScreen" xml:space="preserve"><value>Reload screen</value></data>
+  <data name="OpenFileFolder" xml:space="preserve"><value>Open file location</value></data>
   <data name="Restart" xml:space="preserve"><value>Restart app</value></data>
   <data name="ShowBar" xml:space="preserve"><value>Show task minibar</value></data>
   <data name="PinBar" xml:space="preserve"><value>Keep minibar on top</value></data>
@@ -16,7 +18,7 @@
   <data name="StartSound" xml:space="preserve"><value>Play a sound when work starts</value></data>
   <data name="Quit" xml:space="preserve"><value>Quit Desks</value></data>
   <data name="MissingFolder" xml:space="preserve"><value>Please open Desks.cmd from the project folder.</value></data>
-  <data name="NoNode" xml:space="preserve"><value>Could not start Node.js.</value></data>
+  <data name="NoServer" xml:space="preserve"><value>Could not start the Desks server. Build the app again from Desks.cmd.</value></data>
   <data name="HideToTray" xml:space="preserve"><value>Minimize to tray</value></data>
   <data name="OpenError" xml:space="preserve"><value>Could not open Desks</value></data>
   <data name="ManualRestart" xml:space="preserve"><value>The server is running in a separate console. To apply your changes, stop the server with Ctrl+C in that console, quit Desks, then open Desks.cmd again.</value></data>

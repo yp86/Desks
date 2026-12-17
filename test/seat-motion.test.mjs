@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {characters,motions,workMotions,seatMotion} from '../public/seat-motion.js';
+import {characters,motions,workMotions,seatMotion} from '../generated/office/seat-motion.js';
 import {stat} from 'node:fs/promises';
 
 test('각 작업과 상태에서 담당 좌석만 움직임을 바꾼다', async () => {

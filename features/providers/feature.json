@@ -1,0 +1,96 @@
+{
+  "summary": "모델 목록, CLI 실행과 이벤트·최종 응답을 처리해요.",
+  "dependsOn": ["notebook", "language", "protocol"],
+  "adapters": [],
+  "tasks": {
+    "models": {
+      "title": "모델 탐색",
+      "at": ["backend/Discovery.cs", "internal static JObject CodexCatalog("],
+      "caller": ["features/providers/backend/Discovery.cs", "info.Assign(CodexCatalog("],
+      "example": ["providers.test.mjs", "실행 중인 CLI가"],
+      "rule": "실행 중인 CLI가 준 목록을 우선해요. 캐시와 지원하지 않는 추론 강도를 확인하세요."
+    },
+    "invoke": {
+      "title": "공급자 실행",
+      "at": ["backend/CliWorkspace.cs", "public async Task<JObject> Invoke("],
+      "caller": ["features/providers/backend/ProviderRunner.cs", "workspace.Invoke(turn, NotebookPrompt.Compose("],
+      "example": ["providers.test.mjs", "관리 중인 작업은"],
+      "rule": "시작한 실행을 자동 재시도하지 않아요. 중단 시 소유한 프로세스의 종료를 확인해요."
+    },
+    "stream": {
+      "title": "CLI 입출력과 Claude 시작 훅",
+      "at": ["backend/Invocation.cs", "private static async Task Exchange("],
+      "caller": ["features/providers/backend/Invocation.cs", "await Exchange(child,"],
+      "example": ["test/claude-context.test.mjs", "Claude가 첫 입력을 읽기 전에"],
+      "rule": "첫 입력을 보내는 동안 표준 출력을 읽어요. 사용량 조회가 입력에 섞이지 않도록 전송이 끝난 뒤 이벤트를 순서대로 처리해요."
+    },
+    "steer": {
+      "title": "Claude 추가 지시와 수신 확인",
+      "at": ["backend/ClaudeInput.cs", "public async ValueTask<bool> Replay("],
+      "caller": ["features/providers/backend/ProviderStream.cs", "await input.Replay(row)"],
+      "example": ["test/cli.test.mjs", "Claude 추가 지시는 읽은 뒤"],
+      "rule": "같은 UUID의 재전송 이벤트로 수신을 확인하고 쓰기가 끝난 뒤 입력을 닫아요. 확인되지 않은 지시는 자동으로 다시 보내지 않아요."
+    },
+    "session": {
+      "title": "CLI 세션 복원과 재실행 조건",
+      "at": ["backend/ProviderRunner.cs", "e.Code == \"needsFreshSession\""],
+      "caller": ["features/providers/backend/ProviderRunner.cs", "return await Notebook(turn,"],
+      "example": ["test/cli.test.mjs", "세션 소실은 시작 전 한 번"],
+      "rule": "기존 세션을 재개할 수 없다고 확인된 경우에만 공책에서 문맥을 한 번 복원해요. 시작한 작업을 중복 실행하지 않아요."
+    },
+    "cancel": {
+      "title": "CLI 취소와 시작 중 종료",
+      "at": ["backend/Invocation.cs", "using var cancellation = ct.Register(child.Stop)"],
+      "caller": ["features/providers/backend/CliWorkspace.cs", "await Invocation.Run("],
+      "example": ["test/claude-context.test.mjs", "Claude 시작 훅 도중 취소하면"],
+      "rule": "첫 입력이 막힌 동안에도 소유한 프로세스를 중단해요. 종료 확인 전 점유는 execution.lease에서 함께 확인하세요."
+    },
+    "settings": {
+      "title": "모델과 추론 강도",
+      "at": ["backend/ModelRules.cs", "public static JObject Validate("],
+      "caller": ["features/providers/backend/SeatSettings.cs", "ModelRules.Validate(data, probe, true)"],
+      "example": ["providers.test.mjs", "모델별 추론 강도"],
+      "rule": "명시적 CLI 기본값과 추천 모델, 모델별 지원 강도를 구별해요."
+    },
+    "panel": {
+      "title": "모델 설정 화면",
+      "at": ["model-settings.ts", "function modelSettingsPanel("],
+      "example": ["test/browser-model-settings.test.mjs", "프로젝트와 일감의 여러 AI 호출 설정"],
+      "caller": ["features/providers/model-settings.ts", "rows:modelSettingsPanel("],
+      "rule": "좌석과 모델별 저장값을 구분하고 명시한 기본값을 보존해요."
+    }
+  },
+  "regression": {
+    "test/cli.test.mjs": [
+      "실행 CLI의 모델", "두 CLI에 셸을", "세션 소실은 시작 전", "사용자가 고른 파일은", "긴 설계 원문은 양쪽",
+      "CLI 출력은 세 실행", "자동 분류는 별도 폴더에서", "CLI 대체 경로는", "Claude의 검색어·주소와",
+      "Claude 추가 지시는", "Codex app-server는", "Codex 세션 잠금은"
+    ],
+    "test/codex-context.test.mjs": [
+      "턴 시작 확인 전에", "Codex 재시도 알림은 현재", "Codex 재시도 알림은 영문", "컨텍스트는 같은 세션의",
+      "새 세션에서는 직전"
+    ],
+    "test/claude-context.test.mjs": ["Claude가 첫 입력을", "Claude 시작 훅", "Claude 주 세션의"],
+    "test/review-guard.test.mjs": ["리뷰 셸 가드는 조회", "훅으로 실행하면 쓰기"],
+    "test/server.test.mjs": ["공책 재조회와 같은", "AI 설정 일괄 저장은"],
+    "test/skills.test.mjs": [
+      "Claude의 Skill", "Claude가 SKILL.md를", "Claude가 Bash로",
+      "Codex는 성공한 SKILL.md", "Codex는 복합 명령에서 성공이",
+      "Codex는 복합 명령 출력에서", "Codex는 줄바꿈으로 이어진",
+      "Codex는 리터럴 경로의", "Codex는 이스케이프된 공백을",
+      "Codex는 실행 폴더를 기준으로", "Codex는 시작·실패·검색·출력에만",
+      "Codex app-server는", "Claude는 Agent", "Codex V1은 두", "Codex V2는 현재"
+    ],
+    "test/store.test.mjs": ["호출별 프로젝트 설정은"]
+  },
+  "policies": ["backend/ModelRules.cs"],
+  "browser": {
+    "test/browser-model-settings.test.mjs": ["프로젝트와 일감의 여러 AI 호출 설정"],
+    "test/browser-usage.test.mjs": ["Codex 재시도 알림은", "작업 좌석은 공책을"],
+    "test/browser.test.mjs": ["CLI 업데이트 확인", "Fast 겹화살표는"]
+  },
+  "optional": {
+    "test/cli.test.mjs": ["시작 시 연결된 npm", "npm Claude가"],
+    "test/live.test.mjs": ["실제 CLI 설계와", "실제 Codex 하위", "실제 Claude Haiku에서"]
+  }
+}

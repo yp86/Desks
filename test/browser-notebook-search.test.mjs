@@ -4,7 +4,7 @@ import {mkdtemp,rm} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {Store} from '../store.mjs';
+import {Store} from './fixtures/store.mjs';
 import {startDesks} from './fixtures/korean-desks.mjs';
 
 test('단계 검색에서 원안·판본·질문·사용자 답변을 열고 뒤로 가면 같은 검색 결과에 복귀한다',

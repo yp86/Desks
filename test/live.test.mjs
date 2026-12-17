@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { startDesks } from '../server.mjs';
+import { startDesks } from './fixtures/server.mjs';
 
 // Uses both signed-in accounts only when explicitly requested. Use synthetic files.
 test('실제 CLI 설계와 결정 재개 → 다른 AI의 파일 구현 → 원래 AI의 리뷰', {skip:process.env.DESKS_LIVE_TEST !== '1',timeout:360000}, async t => {
@@ -16,7 +16,7 @@ test('실제 CLI 설계와 결정 재개 → 다른 AI의 파일 구현 → 원�
   await mkdir(folder);
   execFileSync('git',['init','--quiet',folder]);
   await writeFile(path.join(folder,'brief.md'),'사용자가 선택한 영어 단어 한 개를 greeting.txt에 저장한다. 파일에는 그 단어와 줄바꿈만 둔다.\n');
-  app = await startDesks({dbPath:path.join(root,'test.sqlite'),port:0});
+  app = await startDesks({liveProviders:true,dbPath:path.join(root,'test.sqlite'),port:0});
   const state = () => fetch(app.url+'/api/state').then(r=>r.json());
   async function post(action, fields) {
     const res = await fetch(app.url+'/api/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(fields)});
@@ -71,7 +71,7 @@ test('실제 CLI 설계와 결정 재개 → 다른 AI의 파일 구현 → 원�
 });
 
 test('실제 Codex 하위 모델로 이미지 읽기와 실행 중 추가 지시 및 정지', {skip:process.env.DESKS_LIVE_CODEX!=='1',timeout:150000}, async t=>{
-  const {executeRun}=await import('../cli.mjs');
+  const {executeRun}=await import('./fixtures/cli.mjs');
   const dir=await mkdtemp(path.join(tmpdir(),'desks-codex-'));
   t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:5}));
   const run={id:'r',provider:'codex',purpose:'design',deskId:'t',projectId:'p',model:'gpt-5.6-luna',effort:'low',prompt:'첨부한 캡처에 인쇄된 영어 단어와 숫자를 결과에 적어 줘. 파일 작업은 필요 없어.'};
@@ -101,7 +101,7 @@ test('실제 Codex 하위 모델로 이미지 읽기와 실행 중 추가 지시
 
 test('실제 Claude Haiku에서 캡처·추가 지시 예약·정지', {skip:process.env.DESKS_LIVE_CLAUDE!=='1',timeout:120000}, async function(t){
   const root=await mkdtemp(path.join(tmpdir(),'desks-claude-'));
-  const app=await startDesks({dbPath:path.join(root,'app.sqlite'),port:0});
+  const app=await startDesks({liveProviders:true,dbPath:path.join(root,'app.sqlite'),port:0});
   t.after(async()=>{await app.close();await rm(root,{recursive:true,force:true,maxRetries:5});});
   async function post(action,data){
     const response=await fetch(app.url+'/api/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});

@@ -1,0 +1,154 @@
+{
+  "summary": "공책별 상태 응답을 대조하고 변경 알림과 재연결을 처리해요.",
+  "dependsOn": [
+    "api",
+    "protocol",
+    "language",
+    "shortcuts",
+    "office",
+    "extensions",
+    "requests",
+    "usage",
+    "build",
+    "consensus",
+    "flow",
+    "notebook",
+    "patterns",
+    "providers",
+    "snapshot",
+    "workspaces"
+  ],
+  "adapters": ["public/index.html", "public/style.css"],
+  "tasks": {
+    "request": {
+      "title": "명령과 응답 오류",
+      "at": ["client.ts", "function post<"],
+      "caller": ["features/screen/app.ts", "createClient({tr,offlineText"],
+      "example": ["screen.test.mjs", "명령은 성공·접수"],
+      "rule": "일반 응답과 202 접수, 409 충돌·추가 확인 정보, 오프라인 오류를 구분해요.",
+      "cases": "cases.json"
+    },
+    "refresh": {
+      "title": "공책 전환과 늦은 응답",
+      "at": ["state.ts", "function createRefresh<"],
+      "caller": ["features/screen/app.ts", "const refresh=createRefresh("],
+      "example": ["screen.test.mjs", "늦은 응답과 연결 실패"],
+      "rule": "마지막 요청과 현재 공책이 모두 일치해야 표시해요. 같은 본문도 다른 공책이면 다시 표시해요."
+    },
+    "index": {
+      "title": "화면 상태와 공책 색인",
+      "at": ["state.ts", "function indexState<"],
+      "caller": ["features/screen/app.ts", "= indexState(state,"],
+      "example": ["screen.test.mjs", "현재 공책의 사용자 입력"],
+      "rule": "실행·질문·참조·스킬 표시에서 공책별 순서를 지켜요. 활동 기록을 마지막 답변으로 표시하지 않아요."
+    },
+    "events": {
+      "title": "재연결과 사용량",
+      "at": ["updates.ts", "function connectUpdates("],
+      "caller": ["features/screen/app.ts", "  connectUpdates({"],
+      "example": ["screen.test.mjs", "변경 알림을 합치고"],
+      "rule": "일반 변경은 묶고 사용량은 현재 공책과 연결해요. 숨긴 창에서 트레이 알림을 유지해요."
+    },
+    "notice": {
+      "title": "여러 창의 알림",
+      "at": ["notices.ts", "function notifyChanges("],
+      "example": ["test/browser.test.mjs", "실행 중 초안·출력·중단·교체와 여러 창 알림"],
+      "caller": ["features/screen/app.ts", "if(previous) notifyChanges("],
+      "rule": "숨겨진 창의 알림과 현재 공책의 입력 위치를 함께 확인해요."
+    },
+    "attention": {
+      "title": "알림 대상과 중복 판정",
+      "at": ["notice-policy.ts", "function noticeChanges("],
+      "caller": ["features/screen/notices.ts", "for(const change of noticeChanges("],
+      "example": ["screen.test.mjs", "알림은 변경된 차례와 새 시도에만"],
+      "rule": "설계의 마지막 회차와 시도, 가림 비교의 알림 판본, 구현의 확인 ID를 구분하고 보류한 공책은 제외해요."
+    },
+    "flow": {
+      "title": "작업 흐름 편집·이어가기",
+      "at": ["flow-controls.ts", "function bindFlowControls("],
+      "caller": ["features/screen/app.ts", "=bindFlowControls({"],
+      "example": ["test/browser.test.mjs", "작업 흐름 편집기에서 다섯 단계"],
+      "rule": "저장 중 다른 공책으로 옮기면 선택을 바꾸지 않아요. 이어갈 때는 확인한 보류 지시의 ID를 함께 보내요."
+    },
+    "send": {
+      "title": "전송 대상과 재시도",
+      "at": ["send-plan.ts", "function nextAttempt("],
+      "caller": ["features/screen/app.ts", "const attempt=nextAttempt("],
+      "example": ["screen.test.mjs", "응답 유실 후 원래 요청 ID"],
+      "rule": "응답을 잃어도 원래 요청 ID와 본문으로만 확인해요. 들여쓰기와 첨부가 바뀌면 새 지시를 보내기 전에 확인받아요."
+    },
+    "input": {
+      "title": "공책 입력과 첨부",
+      "at": ["message-input.ts", "function attachFiles("],
+      "caller": ["features/screen/app.ts", "=bindMessageInput({"],
+      "example": ["test/browser.test.mjs", "입력창에 붙여넣은 가로 캡처는"],
+      "rule": "첨부의 소유 공책과 질문을 지켜요. 업로드 도중 뺀 첨부는 서버에서도 정리해요."
+    },
+    "overview": {
+      "title": "사무실과 사이드바의 공책 목록",
+      "at": ["task-overview.ts", "function taskNavigation("],
+      "caller": ["features/screen/app.ts", "=bindTaskOverview({"],
+      "example": ["test/browser.test.mjs", "접힌 목표 공책 목록에서"],
+      "rule": "프로젝트와 목표별로 접힌 상태를 구분하고 확인할 하위 공책에 접근할 수 있게 해요."
+    },
+    "search": {
+      "title": "프로젝트 공책 검색과 복귀",
+      "at": ["project-list.ts", "function fetchNotebookResults("],
+      "caller": ["features/screen/app.ts", "=bindProjectList({"],
+      "example": ["test/browser-notebook-search.test.mjs", "단계 검색에서 원안·판본"],
+      "rule": "늦은 응답을 현재 검색에 섞지 않고 원문에서 돌아오면 읽던 검색 결과로 복귀해요."
+    },
+    "minibar": {
+      "title": "미니바의 공책 상태와 읽음 처리",
+      "at": ["mini-bar.ts", "function publishMiniBar("],
+      "caller": ["features/screen/app.ts", "=bindMiniBar({"],
+      "example": ["test/browser.test.mjs", "미니바에서 응답이 끝난 미완료"],
+      "rule": "미니바에서 완료·다시 열기와 현재 창에서 실제로 읽은 공책을 구분해요."
+    },
+    "links": {
+      "title": "공책 파일 링크와 오디오 재생",
+      "at": ["notebook-links.ts", "function bindNotebookLinks("],
+      "caller": ["features/screen/app.ts", "=bindNotebookLinks({"],
+      "example": ["test/browser.test.mjs", "공책 WAV 링크는 바로"],
+      "rule": "오디오 재생 실패 시 현재 선택한 파일의 위치만 열어요."
+    },
+    "progress": {
+      "title": "실행 중 진행 설명",
+      "at": ["progress.ts", "function loadProgress("],
+      "caller": ["features/screen/app.ts", "=bindProgress({"],
+      "example": ["test/browser.test.mjs", "공책 진행 설명의 순서,"],
+      "rule": "같은 공책·실행의 새 기록만 순서대로 붙이고 다른 공책으로 이동한 뒤의 응답은 버려요."
+    },
+    "history": {
+      "title": "실행 이력과 합의 상태",
+      "at": ["run-history.ts", "function runList("],
+      "caller": ["features/screen/app.ts", "=bindRunHistory({"],
+      "example": ["test/consensus.test.mjs", "브라우저에서 합의모드 시작"],
+      "rule": "이력에서 결과가 있는 합의와 일반 실행 완료를 구분해요."
+    },
+    "delete": {
+      "title": "일감 삭제와 초안 정리",
+      "at": ["app.ts", "function forgetDeleted("],
+      "caller": ["features/screen/app.ts", "forgetDeleted([task.id]);"],
+      "example": ["test/browser.test.mjs", "일감 삭제 아이콘에서 취소하면"],
+      "rule": "삭제를 취소하면 초안을 남겨요. 삭제가 확정된 공책은 늦은 응답으로 다시 표시하지 않아요."
+    }
+  },
+  "regression": {
+    "test/language.test.mjs": ["화면 번역 키와 이름 있는", "Windows 표시 언어로 초기화"],
+    "test/composer-draft.test.mjs": ["기존 초안을 복원하고", "화면 새로고침은 다른 공책의 전송"]
+  },
+  "policies": ["state.ts", "notice-policy.ts", "send-plan.ts"],
+  "browser": {
+    "test/browser-notebook-search.test.mjs": ["단계 검색에서 원안·판본", "제목이 다른 완료·서랍"],
+    "test/consensus.test.mjs": ["브라우저에서 합의모드 시작"],
+    "test/browser.test.mjs": [
+      "접힌 목표 공책 목록에서", "미니바에서 응답이 끝난 미완료", "공책 파일 링크를 선택한", "공책 WAV 링크는",
+      "실행 중 초안·출력·중단·교체와 여러 창 알림", "가리고 고르기 알림과 미니바는", "작업 흐름 편집기에서 다섯 단계",
+      "작업 흐름은 새 지시 전에 확인하고", "서버가 지시를 받은 뒤 응답 전에 새로고침해도",
+      "서버 버전을 확인할 수 없거나 재연결한 버전이 다르면", "입력창에 붙여넣은 가로 캡처는", "일감 삭제 아이콘에서 취소하면",
+      "새 대화는 설정한 AI와", "첫 화면을 기다리는", "프로젝트 제거는 취소와", "실제 브라우저에서 생성,", "사이드바에서 여러 프로젝트와",
+      "긴 작업 목록에서 상태·검색·페이지와", "공책 진행 설명의 순서,", "긴 공책은 활동 갱신"
+    ]
+  }
+}

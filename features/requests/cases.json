@@ -1,0 +1,9 @@
+{
+  "publish": [
+    {"id": "first", "input": {"code": "temporary_failure", "retried": false, "recovering": false}, "expected": "retry"},
+    {"id": "retry", "input": {"code": "temporary_failure", "retried": true, "recovering": false}, "expected": "failed"},
+    {"id": "forbidden", "input": {"code": "forbidden", "retried": false, "recovering": false}, "expected": "failed"},
+    {"id": "lost-access", "input": {"code": "forbidden", "retried": false, "recovering": true}, "expected": "unknown"},
+    {"id": "unconfirmed", "input": {"code": "outcome_unknown", "retried": false, "recovering": false}, "expected": "unknown"}
+  ]
+}

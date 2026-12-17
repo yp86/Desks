@@ -1,0 +1,52 @@
+{
+  "summary": "외부 연결의 공개 응답과 재시도 정책을 분리하고 접수·발행 상태는 공책과 같은 SQLite 연결에 남겨요.",
+  "dependsOn": ["language", "notebook", "protocol"],
+  "adapters": [],
+  "tasks": {
+    "intake": {
+      "title": "접수 목록과 범위",
+      "at": ["backend/ConnectorRules.cs", "public static JObject Summary("],
+      "caller": ["features/requests/backend/Polling.cs", "Summary(r, scopeId)"],
+      "example": ["requests.test.mjs", "접수 목록에서 다른 범위"],
+      "rule": "서버에 등록한 범위의 원본만 표시하고 연결의 내부 정보는 전달하지 않아요."
+    },
+    "publish": {
+      "title": "발행 재시도와 결과 미확인",
+      "at": ["backend/Publication.cs", "public static string FailureAction("],
+      "caller": ["features/requests/backend/Publish.cs", "Publication.FailureAction("],
+      "example": ["requests.test.mjs", "이미 발행했을 수 있는"],
+      "rule": "일시 오류만 같은 키로 한 번 재시도하고 결과 미확인은 유지해요.",
+      "cases": "cases.json"
+    },
+    "ledger": {
+      "title": "접수와 발행 기록",
+      "at": ["backend/Ledger.cs", "public void CreateRequestPublication("],
+      "caller": ["features/requests/backend/Publish.cs", "store.CreateRequestPublication("],
+      "example": ["requests.test.mjs", "한 확인 번호로 저장한"],
+      "rule": "공유할 필드와 확인 번호를 원본별로 저장해 중복 발행을 막아요."
+    },
+    "view": {
+      "title": "외부 요청 탭과 접수",
+      "at": ["external-requests.ts", "function bindRequestView("],
+      "example": ["test/browser-external-requests.test.mjs", "자동 접수 공책은 분석 성공 시"],
+      "caller": ["features/screen/app.ts", "const requestView=bindRequestView("],
+      "rule": "접수 뒤 원본 요청과 연결된 공책을 중복 표시하지 않아요."
+    }
+  },
+  "regression": {
+    "test/server.test.mjs": [
+      "외부 공유는 선택한", "외부 요청 수락은 동시 호출", "서버를 닫을 때 진행 중 상태의 발행", "프로젝트별 요청 폴링",
+      "사내 모듈을 포함한", "요청 거절은 막힘이", "일반 완료는 완료 상태와", "원본 상태가 바뀌어도", "상태를 보내기 전에",
+      "첫 작업 지시는 시작", "요청 거절은 상태 변경이", "요청 폴링은 연결과", "자동 접수는 원본마다", "원본 요청의 댓글을",
+      "요청 연결 해제와 프로젝트", "외부 요청 연결과 페이지"
+    ],
+    "test/cli.test.mjs": ["신규 외부 요청 분석은"]
+  },
+  "policies": ["backend/ConnectorRules.cs", "backend/Publication.cs"],
+  "browser": {
+    "test/browser-external-requests.test.mjs": [
+      "자동 접수 공책은 분석 성공 시", "댓글 첨부 다운로드에", "요청 탭에서 최신 목록과", "요청 탭에서 조회 실패",
+      "공유 화면이 서랍 사유와", "요청 거절 창은 막힘과", "완료 처리는 완료 상태와"
+    ]
+  }
+}

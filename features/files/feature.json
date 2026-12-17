@@ -1,0 +1,52 @@
+{
+  "summary": "루트·경로 판정과 실제 읽기, 구현용 보관을 구분해요.",
+  "dependsOn": [],
+  "backend": "backend/Desks.Files.csproj",
+  "adapters": [],
+  "tasks": {
+    "path": {
+      "title": "파일명·비공개",
+      "at": ["backend/FileNames.cs", "public static string RequireValid("],
+      "caller": ["features/files/backend/Archive.cs", "FileNames.RequireValid("],
+      "example": ["paths.json", "docs/keys.PEM"],
+      "rule": "허용한 파일명도 비공개일 수 있어요. 참고 읽기와 보관의 처리 차이를 확인하세요.",
+      "cases": "paths.json"
+    },
+    "suggest": {
+      "title": "파일 후보",
+      "at": ["backend/References.cs", "public static async Task<SuggestionList> Suggest("],
+      "caller": ["features/api/backend/Routes.cs", "References.Suggest("],
+      "example": ["files.test.mjs", "루트별 후보를 번갈아"],
+      "rule": "등록 루트를 교대하고 다음 결과가 있을 때만 생략을 표시해요."
+    },
+    "read": {
+      "title": "참고 읽기",
+      "at": ["backend/References.cs", "public static async Task<byte[]> Read("],
+      "caller": ["features/notebook/backend/ReferenceTools.cs", "References.Read(Root("],
+      "example": ["files.test.mjs", "참고 읽기는 8 MiB"],
+      "rule": "루트와 열린 파일의 동일성을 재확인해요. 링크와 비공개 본문은 거부해요."
+    },
+    "archive": {
+      "title": "구현 파일 보관",
+      "at": ["backend/Archive.cs", "public static async Task<FileState?> Inspect("],
+      "caller": ["features/build/backend/WorkspaceFiles.cs", "Archive.Inspect(root, name, dir,"],
+      "example": ["files.test.mjs", "구현 파일은 다중"],
+      "rule": "비공개 본문을 저장하지 않아요. 실시간 대조는 저장된 객체를 변경하지 않아요."
+    }
+  },
+  "regression": {
+    "test/file-suggestions.test.mjs": ["파일 후보와 과거 참고 링크"],
+    "test/reference-tools.test.mjs": ["한 파일을 요청할 때", "참고 폴더 경계", "참고 폴더 없는 Codex와", "Claude와 Codex의"],
+    "test/build.test.mjs": ["현재 판본 비교는 제출 경로"],
+    "test/cli.test.mjs": ["참고 폴더는 현재 프로젝트의"],
+    "test/taskdesk.test.mjs": ["첨부 원본의 형식과", "같은 PDF를 동시에"]
+  },
+  "policies": ["backend/FileNames.cs"],
+  "browser": {
+    "test/browser-file-mentions.test.mjs": ["작업 공책에서 동명 파일을 구분해"],
+    "test/browser.test.mjs": ["프로젝트 참고 폴더", "공책 입력창에서 Tab으로"]
+  },
+  "optional": {
+    "test/taskdesk.test.mjs": ["Codex 첨부 PDF는"]
+  }
+}

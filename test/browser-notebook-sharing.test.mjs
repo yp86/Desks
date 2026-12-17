@@ -4,9 +4,9 @@ import {mkdtemp,readFile,readdir,rm} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {Store} from '../store.mjs';
+import {Store} from './fixtures/store.mjs';
 import {startDesks} from './fixtures/korean-desks.mjs';
-import {notebookReferenceInput,notebookReferenceTokens} from '../public/response.js';
+import {notebookReferenceInput,notebookReferenceTokens} from '../generated/notebook/response.js';
 
 test('공책 토큰은 제목의 특수문자를 보존하고 코드·링크 예시는 건너뛴다',()=>{
   const label='서버 [자료] | v2',deskId='source',entryId='reply';

@@ -1,18 +1,154 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFile, mkdtemp, mkdir, realpath, rm, writeFile, symlink } from 'node:fs/promises';
+import { copyFile, mkdtemp, mkdir, readdir, readFile, realpath, rm, writeFile, symlink } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { startDesks } from './fixtures/korean-desks.mjs';
-import { loadRequestConnector } from '../server.mjs';
+import {service} from './fixtures/native-service.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { execFileSync, fork } from 'node:child_process';
 import { once } from 'node:events';
-import { externalRequests } from '../external-requests.mjs';
-import { Store } from '../store.mjs';
-import { notebookPrompt } from '../cli.mjs';
+import { Store } from './fixtures/store.mjs';
+import {writeConnector} from './fixtures/requests.mjs';
+import { executeRun } from './fixtures/cli.mjs';
+import { notebookPrompt } from './fixtures/notebook.mjs';
 import { requestFixture } from './fixtures/request-connector.mjs';
+
+test('목표 공책 생성 API는 동시에 요청해도 같은 공책을 연다',async t=>{
+  const folder=await mkdtemp(path.join(process.cwd(),'.desks-goal-notebook-'));
+  const dbPath=path.join(folder,'desks.sqlite');
+  let app;
+  t.after(async()=>{await app?.close();await rm(folder,{recursive:true,force:true,maxRetries:5});});
+  const start=()=>startDesks({port:0,dbPath,probe:async()=>({})});
+  app=await start();
+  const response=(action,data)=>fetch(app.url+'/api/'+action,{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),
+  });
+  const post=async(action,data)=>{
+    const res=await response(action,data),body=await res.json();
+    assert.equal(res.status,200,body.error);
+    return body.result;
+  };
+  const state=async(deskId='')=>fetch(app.url+'/api/state?deskId='+deskId).then(res=>res.json());
+  const {id:projectId}=await post('createProject',{folder,name:'프로젝트'});
+  const parent=await post('createTask',{projectId,name:'원 공책',goal:'목표 한 줄 — 설명\n다음 줄'});
+  const other=await post('createTask',{projectId,name:'다른 원 공책',goal:'다른 목표'});
+  const foreign=await post('updateDesk',{deskId:other.id,goal:'다른 공책에만 있는 새 목표'});
+
+  await app.close();
+  const oldDb=new DatabaseSync(dbPath);
+  try {
+    oldDb.exec('DROP INDEX task_parent_goal; ALTER TABLE tasks DROP COLUMN parentGoalId; ALTER TABLE tasks DROP COLUMN parentTaskId');
+  } finally { oldDb.close(); }
+  app=await start();
+  const migrated=await state(parent.id);
+  assert.deepEqual(migrated.tasks.map(task=>[task.id,task.parentTaskId,task.parentGoalId]),[
+    [parent.id,null,null],[other.id,null,null],
+  ]);
+  const source=migrated.tasks.find(task=>task.id===parent.id);
+  assert.equal(source.goalItems[0].text,'목표 한 줄 — 설명\n다음 줄');
+  const link={deskId:parent.id,goalId:source.goalItems[0].id};
+
+  const [first,second]=await Promise.all([post('createGoalNotebook',link),post('createGoalNotebook',link)]);
+  assert.deepEqual(first,second);
+  assert.match(first.id,/^[0-9a-f-]{36}$/);
+  assert.deepEqual([first.parentTaskId,first.parentGoalId,first.name],[parent.id,link.goalId,'목표 한 줄']);
+  const detail=await state(first.id);
+  const listed=await state();
+  for (const view of [detail,listed]) {
+    const child=view.tasks.find(task=>task.id===first.id);
+    const original=view.tasks.find(task=>task.id===child.parentTaskId);
+    assert.equal(original.goalItems.findIndex(goal=>goal.id===child.parentGoalId),0);
+    assert.equal(view.runs.length,0);
+  }
+  const reject=async(data,expected)=>{
+    const res=await response('createGoalNotebook',data);
+    assert.equal(res.status,400);
+    assert.match((await res.json()).error,expected);
+  };
+  await reject({deskId:parent.id,goalId:foreign.goalItems[0].id},/이 공책의 작업 목표/);
+  await post('defer',{deskId:other.id,revision:other.revision,deferred:true});
+  await reject({deskId:other.id,goalId:foreign.goalItems[0].id},/책상에 꺼내/);
+  const {goalItems:[subgoal]}=await post('updateDesk',{deskId:first.id,name:'바꾼 공책 이름',goal:'하위 세부 목표'});
+  await reject({deskId:first.id,goalId:subgoal.id},/목표 공책에서는/);
+  const after=await state();
+  assert.deepEqual(after.tasks.map(task=>task.id),[parent.id,other.id,first.id]);
+  assert.deepEqual(after.seats,listed.seats);
+  assert.equal(after.runs.length,0);
+
+  await app.close();
+  app=await start();
+  const reopened=await post('createGoalNotebook',link);
+  assert.deepEqual([reopened.id,reopened.name],[first.id,'바꾼 공책 이름']);
+  const db=new DatabaseSync(dbPath,{readOnly:true});
+  try {
+    const rows=db.prepare('SELECT id FROM tasks WHERE parentTaskId=? AND parentGoalId=?').all(parent.id,link.goalId);
+    assert.deepEqual(rows.map(row=>row.id),[first.id]);
+  } finally { db.close(); }
+});
+
+test('CLI 업데이트 확인에 실패해도 AI를 탐색하고 중복 시작은 거부한다',async t=>{
+  const folder = await mkdtemp(path.join(process.cwd(),'.desks-startup-'));
+  t.after(()=>rm(folder,{recursive:true,force:true}));
+  const options = {port:0,dbPath:path.join(folder,'desks.sqlite')};
+  const events = [];
+  const providers = {codex:{available:true},claude:{available:false}};
+  const probe = async () => { events.push('probe'); return providers; };
+  const app = await startDesks({...options,probe,prepareProviders:async()=>{
+    events.push('update');
+    await assert.rejects(startDesks({...options,probe,prepareProviders:async()=>{events.push('duplicate');}}),/이미 열려/);
+    throw new Error('update failed');
+  }});
+  try {
+    assert.deepEqual(events,['update','probe']);
+    const {startupWarning,providers:detected}=await fetch(app.url+'/api/state').then(r=>r.json());
+    assert.ok(startupWarning.id);
+    assert.deepEqual(startupWarning.failures,[{detail:'update failed'}]);
+    assert.deepEqual(detected,providers);
+  } finally {
+    await app.close();
+  }
+});
+
+test('CLI 업데이트 확인 중 시작을 취소하면 AI 탐색 없이 잠금을 풀고 다시 시작할 수 있다',async t=>{
+  const folder = await mkdtemp(path.join(process.cwd(),'.desks-startup-'));
+  t.after(()=>rm(folder,{recursive:true,force:true}));
+  const options = {port:0,dbPath:path.join(folder,'desks.sqlite')};
+  const cancel = new AbortController();
+  const preparing = Promise.withResolvers();
+  let probes=0;
+  const probe = async () => { probes++; return {}; };
+  const start = startDesks({...options,probe,startupSignal:cancel.signal,prepareProviders:async signal=>{
+    await new Promise((_,reject)=>{
+      signal.addEventListener('abort',()=>reject(signal.reason),{once:true});
+      preparing.resolve();
+    });
+  }});
+  await preparing.promise;
+  cancel.abort();
+  await assert.rejects(start,{name:'AbortError'});
+  assert.equal(probes,0);
+  const app=await startDesks({...options,probe});
+  try {
+    assert.equal(probes,1);
+    const state=await fetch(app.url+'/api/state').then(r=>r.json());
+    assert.equal(state.startupWarning,undefined);
+  } finally {
+    await app.close();
+  }
+});
+
+// The connector and HTTP server run in different processes. Wait for the
+// observed first poll before testing a distinct manual refresh or moving time.
+async function waitForPoll(predicate){
+  for(let i=0;i<300;i++){
+    if(await predicate())return;
+    await delay(10);
+  }
+  assert.fail('요청 폴링 대기 시간 초과');
+}
 
 async function requestServer(t,requestClock,{probe=async()=>({}),onExecute=()=>{}}={}) {
   const root=await realpath(await mkdtemp(path.join(process.cwd(),'.desks-requests-')));
@@ -37,9 +173,29 @@ async function requestServer(t,requestClock,{probe=async()=>({}),onExecute=()=>{
   const {id:projectId}=await post('createProject',{name:'접수',folder:root});
   const selection={projectId,connectionId:'demo',scopeId:'scope-demo',inboxId:'inbox-demo',statusFieldId:'progress'};
   const target=()=>({projectId,connectionId:'demo',source:{...fixture.source}});
-  return {...fixture,root,dbPath,restart,stop:()=>app.close(),post,response,projectId,selection,target,executions:()=>executions,
+  const refreshed=(id=projectId)=>waitForPoll(async()=>(await post('requestState',{projectId:id})).settings?.refreshedAt);
+  return {...fixture,root,dbPath,restart,refreshed,stop:()=>app.close(),post,response,projectId,selection,target,executions:()=>executions,
     state:async deskId=>(await fetch(app.url+'/api/state?deskId='+deskId)).json()};
 }
+
+test('CLI 연결이 끊겨도 같은 지시는 기존 접수를 돌려주고 바뀐 지시와 신규 접수는 거절한다',async t=>{
+  let available=true;
+  const f=await requestServer(t,undefined,{probe:async()=>({codex:{available}})});
+  const {id:deskId}=await f.post('createTask',{projectId:f.projectId,name:'접수 재확인'});
+  const request={deskId,provider:'codex',purpose:'chat',prompt:'진행 상황을 알려 주세요.',requestId:randomUUID()};
+  const first=await f.post('submit',request);
+  await waitForPoll(async()=>(await f.state(deskId)).runs.some(run=>run.id===first.id && run.status==='completed'));
+
+  available=false;
+  await f.post('reprobe',{});
+  const retry=await f.post('submit',request);
+  assert.equal(retry.id,first.id);
+  assert.equal(retry.status,'completed');
+  await assert.rejects(f.post('submit',{...request,prompt:'다른 지시'}),/같은 요청 ID/);
+  await assert.rejects(f.post('submit',{...request,requestId:randomUUID()}),/선택한 AI의 CLI를 연결/);
+  assert.deepEqual((await f.state(deskId)).runs.map(run=>run.id),[first.id]);
+  assert.equal(f.executions(),1);
+});
 
 test('프로젝트별 요청 폴링 주기를 초 단위로 저장하고 검증한다',async t=>{
   const f=await requestServer(t);
@@ -83,21 +239,11 @@ test('프로젝트별 요청 폴링 주기를 초 단위로 저장하고 검증�
   }
 });
 
-test('선택 연결 모듈은 파일이 있을 때만 불러오고 불러오지 못하면 오류를 낸다',async t=>{
-  const roots=[];
-  async function withModule(source){
-    const root=await mkdtemp(path.join(tmpdir(),'desks-connector-'));
-    roots.push(root);
-    if(source!==undefined){
-      await mkdir(path.join(root,'internal'));
-      await writeFile(path.join(root,'internal','request-connector.mjs'),source);
-    }
-    return root;
-  }
-  t.after(()=>Promise.all(roots.map(root=>rm(root,{recursive:true,force:true}))));
-  assert.equal(await loadRequestConnector(await withModule()),null);
-  assert.deepEqual(await loadRequestConnector(await withModule('export default {connectionId:"x"};')),{connectionId:'x'});
-  await assert.rejects(loadRequestConnector(await withModule('export default {')));
+test('사내 모듈을 포함한 빌드에만 선택 연결이 있고 오프라인 서버는 연결하지 않는다', async t=>{
+  const internal=await readdir(new URL('../internal/',import.meta.url),{recursive:true}).catch(()=>[]);
+  assert.equal(await service('connector.available',{}),internal.some(file=>file.split(path.sep)[1]==='backend' && file.endsWith('.cs')));
+  const f=await requestServer(t);
+  assert.equal((await f.post('requestState',{projectId:f.projectId})).installed,false);
 });
 
 test('외부 공유는 선택한 동작만 발행하고 최초 키로 복구한다',async t=>{
@@ -111,6 +257,7 @@ test('외부 공유는 선택한 동작만 발행하고 최초 키로 복구한�
       for(let i=0;i<3;i++)f.failNext('getRequest','temporary_failure');
     }
     await f.post('configureRequests',f.selection);
+    await f.refreshed();
     await f.post('refreshRequests',{projectId:f.projectId});
     let target=f.target();
     async function link(){
@@ -129,6 +276,7 @@ test('외부 공유는 선택한 동작만 발행하고 최초 키로 복구한�
     const f=await setup(false);
     await f.api('saveRequestDraft',{body:'문의 초안'});
     await f.restart();
+    await waitForPoll(()=>f.calls.filter(c=>c.method==='getRequest').length===3);
     assert.equal((await f.api('requestShare')).draft.body,'문의 초안');
     await assert.rejects(f.publish('premature',both),{code:'invalid_selection'});
     const inquiry=await f.publish('ask',{body:'어떤 환경인가요?'});
@@ -428,6 +576,83 @@ test('일반 완료는 완료 상태와 댓글을 확인한 뒤 일감을 닫고
   assert.equal(f.detail.status.id,'finished');
 });
 
+test('원본 상태가 바뀌어도 완료 댓글이 끝날 때까지 새 실행과 로컬 완료를 막는다',async t=>{
+  const f=await rejectableRequest(t);
+  const entered=Promise.withResolvers(),release=Promise.withResolvers(),send=f.connector.publishReply;
+  f.connector.publishReply=async input=>{entered.resolve();await release.promise;return send(input);};
+  const closing=f.post('completeRequest',f.target);
+  try{
+    await Promise.race([entered.promise,closing]);
+    assert.equal(f.detail.status.id,'finished');
+    const deskId=f.taskId;
+    await assert.rejects(f.post('submit',{deskId,provider:'claude',purpose:'implement',prompt:'파일 수정',requestId:randomUUID()}),/원본에 반영하는 중/);
+    await assert.rejects(f.post('complete',{deskId}),/원본에 반영하는 중/);
+    await assert.rejects(f.post('deleteTask',{deskId}),/요청 반영/);
+    assert.equal((await f.task()).done,false);
+  }finally{release.resolve();}
+  assert.equal((await closing).completed,true);
+  assert.equal((await f.task()).done,true);
+  assert.equal(f.executions(),1);
+});
+
+test('재시작은 확정된 거절만 한 번 완료하고 댓글 재전송과 직접 다시 연 공책을 보존한다',async t=>{
+  for(const legacy of [false,true]){
+    const f=await rejectableRequest(t);
+    await f.stop();
+    const store=new Store(f.dbPath,'ko-KR'),id=randomUUID(),reason='범위 밖 요청';
+    try{
+      const link={...store.requestRecord(f.projectId,f.taskId),source:f.source};
+      // Stop after the status receipt, before the comment is sent.
+      store.beginRequestClose(link,id,'reject',reason);
+      store.createRequestPublication(link,id,f.detail.version,{status:'blocked',reply:reason},false);
+      store.startRequestOperation(id,'status',f.detail.version);
+      store.finishRequestOperation(id,'status','succeeded');
+      f.detail.status=f.inbox.statusFields[0].options.find(o=>o.id==='blocked');
+      if(legacy)store.db.exec('ALTER TABLE requestLinks DROP COLUMN closePending');
+    }finally{store.close();}
+    const writes=f.applied.length;
+    await f.restart();
+    assert.equal((await f.task()).done,true);
+    assert.equal((await f.task()).requestAttention,true);
+    await f.restart();
+    assert.equal(f.applied.length,writes);
+    assert.equal((await f.state(f.taskId)).entries.filter(e=>e.kind==='reject').length,1);
+    await f.post('resendRequestClosure',f.target);
+    assert.equal(f.detail.replies.filter(r=>r.body===reason).length,1);
+    assert.equal((await f.task()).requestAttention,false);
+    await f.post('complete',{deskId:f.taskId,done:false});
+    await f.restart();
+    assert.equal((await f.task()).done,false);
+  }
+});
+
+test('상태를 보내기 전에 중단한 완료 처리는 재시작 때 잠금만 해제한다',async t=>{
+  const f=await rejectableRequest(t);
+  await f.stop();
+  const store=new Store(f.dbPath,'ko-KR');
+  try{store.beginRequestClose(f.target,randomUUID(),'complete','완료');}finally{store.close();}
+  const writes=f.applied.length;
+  await f.restart();
+  assert.equal((await f.task()).done,false);
+  assert.equal(f.applied.length,writes);
+  assert.equal((await f.post('completeRequest',f.target)).completed,true);
+});
+
+test('서버를 닫을 때 진행 중 상태의 발행 결과까지 저장한다',async t=>{
+  const f=await rejectableRequest(t);
+  const entered=Promise.withResolvers(),release=Promise.withResolvers(),send=f.connector.setStatus;
+  f.connector.setStatus=async input=>{entered.resolve();await release.promise;return send(input);};
+  await f.post('submit',{deskId:f.taskId,provider:'claude',purpose:'chat',prompt:'시작',requestId:randomUUID()});
+  await entered.promise;
+  const stopped=f.stop();
+  try{assert.equal(await Promise.race([stopped.then(()=>true),delay(50,false)]),false);}
+  finally{release.resolve();await stopped;}
+  await f.restart();
+  const {publications}=await f.post('requestShare',f.target);
+  assert.equal(publications[0].operations.status.value,'doing');
+  assert.equal(publications[0].operations.status.state,'succeeded');
+});
+
 test('첫 작업 지시는 시작 전 요청만 진행 중으로 바꾸고 실패는 공책에 남긴다',async t=>{
   const f=await rejectableRequest(t);
   const options=f.inbox.statusFields[0].options;
@@ -476,6 +701,7 @@ test('요청 거절은 상태 변경이 실패하면 완료하지 않고 반영 
   const lost=await f.reject(reason);
   assert.equal(lost.completed,false);
   assert.equal(lost.publication.operations.status.state,'unknown');
+  await f.restart();
   assert.equal((await f.task()).done,false);
   await assert.rejects(f.post('submit',{deskId:f.taskId,provider:'claude',purpose:'chat',prompt:'계속',requestId:crypto.randomUUID()}),
     /원본에 반영하는 중/);
@@ -559,6 +785,7 @@ test('외부 요청 수락은 동시 호출과 재시작에도 공책 하나를 
     f.failNext('getRequest','temporary_failure');
     f.failNext('getRequest','temporary_failure');
     await post('configureRequests',selection);
+    await f.refreshed();
     await post('refreshRequests',project);
     await assert.rejects(post('acceptRequest',{...next,repositoryId:'missing'}),/저장소/);
     assert.deepEqual(counts(),before);
@@ -635,6 +862,7 @@ test('요청 폴링은 연결과 주기 변경과 해제에 맞춰 실행된다'
   const project={projectId:f.projectId};
   await f.post('configureRequests',{...f.selection,pollIntervalSeconds:2});
   const other=await f.post('configureRequests',{...f.selection,projectId:second.id,inboxId:b,pollIntervalSeconds:3});
+  await waitForPoll(()=>timers.size===2);
   assert.deepEqual(calls(),[a,b]);
   await clock.advance(3000);
   assert.deepEqual(calls(),[a,b,a,b]);
@@ -671,6 +899,7 @@ test('요청 폴링은 연결과 주기 변경과 해제에 맞춰 실행된다'
     if(action==='replace'){
       f.source.requestId='req-17';
       await f.post('configureRequests',f.selection);
+      await waitForPoll(()=>timers.size===1);
     }
   }
   await f.post('configureRequests',f.selection);
@@ -697,6 +926,7 @@ test('자동 접수는 원본마다 공책 하나를 만들고 실패한 요청�
   const project={projectId:f.projectId};
   const state=()=>f.post('requestState',project);
   await f.post('configureRequests',f.selection);
+  await f.refreshed();
   const first=await state();
   assert.ok(first.requests[0].taskId);
   assert.equal(first.requests[1].taskId,null);
@@ -767,8 +997,12 @@ test('원본 요청의 댓글을 기다렸다가 한 번 접수하고 기본 AI�
   assert.equal(runs.length,1);
 });
 
-test('프로젝트 요청 연결 해제는 발행 중에는 막고 공책과 발행 기록을 보존한다',async t=>{
-  const f=await requestServer(t);
+test('요청 연결 해제와 프로젝트 제거는 발행 중에는 막고 제거한 프로젝트의 폴링을 중단한다',async t=>{
+  const timers=new Set();
+  const f=await requestServer(t,{
+    setTimeout(){const timer=Symbol();timers.add(timer);return timer;},
+    clearTimeout(timer){timers.delete(timer);},
+  });
   const {post,projectId,connector,selection}=f;
   const project={projectId};
   await f.restart();
@@ -790,6 +1024,7 @@ test('프로젝트 요청 연결 해제는 발행 중에는 막고 공책과 발
   try {
     await Promise.race([entered,sending.then(()=>assert.fail('발행 요청이 외부 호출 전에 끝났어요.'))]);
     await assert.rejects(disconnect(),{code:'publication_busy'});
+    await assert.rejects(post('deleteProject',project),{code:'publication_busy'});
   } finally { release(); await sending; }
   await post('saveRequestDraft',{...target,body:'남겨 둔 초안'});
   const records=await post('requestShare',target);
@@ -816,6 +1051,17 @@ test('프로젝트 요청 연결 해제는 발행 중에는 막고 공책과 발
   assert.deepEqual((await post('refreshRequests',project)).requests.map(r=>r.taskId),[link.taskId]);
   assert.deepEqual(await post('acceptRequest',f.target()),link);
   assert.deepEqual(await post('requestShare',target),records);
+  assert.equal(timers.size,1);
+  const callsBeforeRemoval=f.calls.length;
+  assert.deepEqual(await post('deleteProject',project),{id:projectId,taskIds:[link.taskId]});
+  assert.equal(timers.size,0);
+  assert.equal(f.calls.length,callsBeforeRemoval);
+  assert.equal((await f.state(projectId)).projects.length,0);
+  const db=new DatabaseSync(f.dbPath,{readOnly:true});
+  try {
+    for(const table of ['requestSettings','requestLinks','requestDrafts','requestPublications','requestOperations'])
+      assert.equal(db.prepare(`SELECT count(*) n FROM ${table}`).get().n,0,table);
+  } finally { db.close(); }
 });
 
 test('외부 요청 연결과 페이지 조회는 프로젝트 설정을 따른다',async t=>{
@@ -836,6 +1082,7 @@ test('외부 요청 연결과 페이지 조회는 프로젝트 설정을 따른�
   await assert.rejects(post('configureRequests',{...selection,statusFieldId:'readonly'}),{code:'invalid_selection'});
   const settings=await post('configureRequests',selection);
   for(const key of Object.keys(selection))assert.equal(settings[key],selection[key]);
+  await f.refreshed();
   let last;
   for(let i=0;i<2;i++){
     last=await post('refreshRequests',project);
@@ -868,6 +1115,7 @@ test('외부 요청 연결과 페이지 조회는 프로젝트 설정을 따른�
   await mkdir(otherFolder);
   const other=await post('createProject',{folder:otherFolder,name:'다른 프로젝트'});
   await post('configureRequests',{...selection,projectId:other.id});
+  await f.refreshed(other.id);
   const foreign={...f.target(),projectId:other.id,source:{...f.source,requestId:'absent'}};
   const count=f.calls.length;
   await assert.rejects(post('requestDetail',foreign),{code:'invalid_selection'});
@@ -876,7 +1124,7 @@ test('외부 요청 연결과 페이지 조회는 프로젝트 설정을 따른�
   const link=await post('acceptRequest',f.target());
   const store=new Store(f.dbPath);
   try {
-    const {write}=externalRequests(store,connector);
+    const write=writeConnector(store.nativeFile,connector);
     const input={projectId,taskId:link.taskId,optionId:'missing',expectedVersion:'r2',publishKey:'k1'};
     await assert.rejects(write('setStatus',input),{code:'invalid_selection'});
     await assert.rejects(write('publishReply',{...foreign,body:'문의',expectedVersion:'r2',publishKey:'k2'}),{code:'invalid_selection'});
@@ -929,7 +1177,7 @@ test('잘못된 목표가 섞여도 구현 결과 전문과 변경 파일을 보
   assert.fail('실행 결과를 받지 못했어요.');
 });
 
-test('새 대화에서 명시한 리뷰는 첫 응답으로 이름을 받고 분류에 이름이 없어도 작업을 계속한다',async t=>{
+test('새 대화에서 명시한 리뷰와 제목이 누락된 자동 분류는 첫 응답으로 이름을 한 번만 받는다',async t=>{
   const root=await mkdtemp(path.join(tmpdir(),'desks-conversation-title-'));
   const calls=[];
   const app=await startDesks({dbPath:path.join(root,'db'),port:0,probe:async()=>({claude:{available:true}}),
@@ -956,9 +1204,9 @@ test('새 대화에서 명시한 리뷰는 첫 응답으로 이름을 받고 분
   assert.equal(await submit(reviewed,'projectReview'),'첫 리뷰');
   assert.deepEqual(calls.splice(0),[['projectReview',true]]);
   const unnamed=await create();
-  assert.equal(await submit(unnamed,'auto'),unnamed.name);
-  assert.deepEqual(calls.splice(0),[['classify',true],['chat',false]]);
-  assert.equal(await submit(unnamed,'auto'),unnamed.name);
+  assert.equal(await submit(unnamed,'auto'),'첫 리뷰');
+  assert.deepEqual(calls.splice(0),[['classify',true],['chat',true]]);
+  assert.equal(await submit(unnamed,'auto'),'첫 리뷰');
   assert.deepEqual(calls,[['classify',false],['chat',false]]);
 });
 
@@ -983,24 +1231,36 @@ test('공책 재조회와 같은 세션 재개에는 최근 컨텍스트만 이�
   const task=await post('createTask',{projectId:project.id,name:'컨텍스트'});
   const submit=()=>post('submit',{deskId:task.id,provider:'codex',purpose:'chat',prompt:'대화',requestId:crypto.randomUUID()});
   const latest=async()=>(await (await fetch(app.url+'/api/state?deskId='+task.id)).json()).runs.at(-1);
+  // HTTP acceptance, provider notifications and durable completion are separate events.
+  const waitFor=async predicate=>{
+    for(let i=0;i<300;i++){if(await predicate())return;await delay(10);}
+    assert.fail('컨텍스트 반영 시간 초과');
+  };
   await submit();
+  await waitFor(()=>sessions.length===1);
   const first=sessions[0];
   first.onContext({percent:72});
   first.onContext({compacting:true});
   const snapshot=(percent,compacting)=>[{provider:'codex',percent,compacting}];
+  await waitFor(async()=>(await latest()).contextStates[0]?.compacting);
   assert.deepEqual((await latest()).contextStates,snapshot(72,true));
   first.done.resolve();
+  await waitFor(async()=>(await latest()).status==='completed');
   assert.equal((await latest()).status,'completed');
   first.onContext({percent:100,compacting:true});
   await app.close();app=await startDesks(options);
   assert.deepEqual((await latest()).contextStates,snapshot(72,false));
   await submit();
   assert.deepEqual((await latest()).contextStates,snapshot(72,false));
+  await waitFor(()=>sessions.length===2);
   sessions[1].onContext({percent:null,compacting:false});
+  await waitFor(async()=>!(await latest()).contextStates.length);
   assert.deepEqual((await latest()).contextStates,[]);
   sessions[1].onContext({compacting:true});
+  await waitFor(async()=>(await latest()).contextStates[0]?.compacting);
   assert.deepEqual((await latest()).contextStates,snapshot(null,true));
   sessions[1].done.resolve();
+  await waitFor(async()=>(await latest()).status==='completed');
   assert.deepEqual((await latest()).contextStates,[]);
 });
 
@@ -1186,6 +1446,8 @@ test('종료하면 진행 중인 사용량 조회를 취소하고 같은 공책�
   const response = fetch(app.url + '/api/weekly-usage', {headers:{Connection:'close'}}).then(r => r.json());
   const signal = await started.promise;
   const stopped = app.close();
+  // Cancellation crosses the process boundary and must beat the 12 s lookup.
+  for(let i=0;i<300 && !signal.aborted;i++)await delay(10);
   assert.equal(signal?.aborted, true);
   await stopped;
   app = await startDesks(options);
@@ -1274,6 +1536,100 @@ test('파일 열기는 프로젝트 파일과 줄 번호를 확인하고 선택�
   assert.deepEqual(launched,[await realpath(executablePath)]);
 });
 
+test('파일 위치 열기는 미리 볼 수 없는 파일, 누락된 파일과 폴더 링크를 탐색기로 보낸다', async t => {
+  const base=await realpath(await mkdtemp(path.join(tmpdir(),'desks-file-folder-')));
+  const project=path.join(base,'project'), docs=path.join(project,'기획 & 자료'), reference=path.join(base,'reference');
+  await mkdir(docs,{recursive:true});
+  await mkdir(reference);
+  const binary=path.join(docs,'표 일부.bin'), referenceFile=path.join(reference,'안내.md');
+  await writeFile(binary,Buffer.from([0]));
+  await writeFile(referenceFile,'# 안내');
+  await symlink(reference,path.join(project,'external'),process.platform==='win32'?'junction':'dir');
+  const revealed=[];
+  const app=await startDesks({port:0,dbPath:path.join(base,'db'),probe:async()=>({}),
+    reveal:async (target,select)=>revealed.push([target,select])});
+  t.after(async()=>{await app.close();await rm(base,{recursive:true,force:true});});
+  const post=(route,data={},origin=app.url)=>fetch(app.url+'/api/'+route,{method:'POST',
+    headers:{'Content-Type':'application/json',...(origin && {Origin:origin})},body:JSON.stringify(data)});
+  const {result:{id:projectId}}=await (await post('createProject',{folder:project,name:'기획',
+    referenceFolders:[{name:'참고',path:reference}]})).json();
+  const {result:{id:deskId}}=await (await post('createTask',{projectId,name:'공책'})).json();
+  const link=(name,options={})=>new URLSearchParams({projectId,deskId,path:name,...options}).toString();
+  const open=(name,options)=>post('openFileFolder?'+link(name,options));
+
+  const binaryLink=link('기획 & 자료/표 일부.bin',{line:'4'});
+  assert.equal((await fetch(app.url+'/api/project-file?'+binaryLink)).status,400);
+  assert.equal((await post('openFileFolder?'+binaryLink)).status,200);
+  assert.equal((await open('기획 & 자료/누락.md')).status,200);
+  assert.equal((await open('기획 & 자료/')).status,200);
+  assert.equal((await open('안내.md',{root:reference})).status,200);
+  assert.equal((await open('누락.md',{root:reference})).status,200);
+  assert.deepEqual(revealed.splice(0),[[binary,true],[docs,false],[docs,false],[referenceFile,true],[reference,false]]);
+
+  for(const origin of [null,'https://example.test'])assert.equal((await post('openFileFolder?'+binaryLink,{},origin)).status,403);
+  for(const name of ['external/누락.md','없는 폴더/누락.md','기획 & 자료/credentials.json'])
+    assert.equal((await open(name)).status,404);
+  assert.equal((await open('안내.md',{root:base})).status,404);
+  await rm(project,{recursive:true,force:true});
+  assert.equal((await open('.')).status,404);
+  assert.deepEqual(revealed,[]);
+});
+
+test('기존 상대 링크는 등록된 참고 폴더 안에서 미리보기와 파일 위치 열기에 사용된다', async t => {
+  const base=await realpath(await mkdtemp(path.join(tmpdir(),'desks-reference-links-')));
+  const project=path.join(base,'server'), reference=path.join(base,'client','Document');
+  const table=path.join(reference,'Table'), outside=path.join(base,'client','Unity');
+  await mkdir(project);
+  await mkdir(table,{recursive:true});
+  await mkdir(outside);
+  const file=path.join(table,'기획 & 자료.md');
+  await writeFile(file,'# 기획\n\n[다음](다음.md)');
+  await writeFile(path.join(table,'다음.md'),'다음 자료');
+  await writeFile(path.join(outside,'outside.md'),'등록 범위 밖');
+  await writeFile(path.join(table,'credentials.json'),'비공개');
+  await symlink(outside,path.join(table,'linked'),process.platform==='win32'?'junction':'dir');
+  const revealed=[], opened=[];
+  const app=await startDesks({port:0,dbPath:path.join(base,'db'),probe:async()=>({}),
+    reveal:async (target,select)=>revealed.push([target,select]),openMarkdown:async (app,args)=>opened.push([app,args])});
+  t.after(async()=>{await app.close();await rm(base,{recursive:true,force:true});});
+  const post=(route,data)=>fetch(app.url+'/api/'+route,{method:'POST',
+    headers:{'Content-Type':'application/json',Origin:app.url},body:JSON.stringify(data)});
+  const {result:{id:projectId}}=await (await post('createProject',{folder:project,name:'서버',
+    referenceFolders:[{name:'기획 문서',path:reference}]})).json();
+  const {result:{id:deskId}}=await (await post('createTask',{projectId,name:'공책'})).json();
+  const prefix='../client/Document/Table/';
+  const link=(name,extra={})=>new URLSearchParams({projectId,deskId,path:name,...extra}).toString();
+  const view=(name,extra)=>fetch(app.url+'/api/project-file?'+link(name,extra));
+  const reveal=(name,extra)=>post('openFileFolder?'+link(name,extra),{});
+  const legacy=prefix+'기획 & 자료.md';
+
+  const response=await view(legacy);
+  assert.equal(response.status,200);
+  const page=await response.text();
+  assert.match(page,/<h1 id="기획">기획<\/h1>/);
+  const nested=new URL(page.match(/href="([^\"]+)">다음<\/a>/)[1].replaceAll('&amp;','&'),app.url);
+  assert.equal(nested.searchParams.get('root'),reference);
+  assert.match(await (await fetch(nested)).text(),/다음 자료/);
+
+  assert.equal((await reveal(legacy)).status,200);
+  assert.equal((await reveal(prefix+'누락.xlsx')).status,200);
+  assert.equal((await reveal('../client/Document')).status,200);
+  assert.deepEqual(revealed.splice(0),[[file,true],[table,false],[reference,false]]);
+  assert.equal((await post('openMarkdown',{projectId,deskId,path:legacy,app:'chrome'})).status,200);
+  const [appName,[url]]=opened.pop();
+  assert.equal(appName,'chrome');
+  assert.equal(new URL(url).searchParams.get('root'),reference);
+  assert.equal((await fetch(url)).status,200);
+
+  for(const name of ['../client/Unity/outside.md',prefix+'linked/outside.md',prefix+'linked/missing.md',prefix+'credentials.json']){
+    assert.equal((await view(name)).status,404);
+    assert.equal((await reveal(name)).status,404);
+  }
+  assert.equal((await reveal(legacy,{root:'project'})).status,404);
+  assert.equal((await reveal(legacy,{root:reference})).status,404);
+  assert.deepEqual(revealed,[]);
+});
+
 test('HTTP 책상 생성, 결정 대기, 양방향 인수인계, 취소, 재시작', async t => {
   const root = await mkdtemp(path.join(tmpdir(), 'desks-http-'));
   let app;
@@ -1323,7 +1679,7 @@ test('HTTP 책상 생성, 결정 대기, 양방향 인수인계, 취소, 재시�
     assert.fail('실행 상태 대기 초과: ' + status);
   }
   await assert.rejects(() => startDesks(opts), /이미 열려/);
-  const health=await fetch(app.url+'/api/health').then(r=>r.json());assert.equal(health.protocol,37);
+  const health=await fetch(app.url+'/api/health').then(r=>r.json());assert.equal(health.protocol,38);
   const usage=()=>fetch(app.url+'/api/weekly-usage').then(r=>r.json());
   const snapshots=await Promise.all([usage(),usage()]);
   for(const snapshot of snapshots)assert.deepEqual(snapshot,{codex:{percent:43},claude:null});
@@ -1425,4 +1781,448 @@ test('HTTP 책상 생성, 결정 대기, 양방향 인수인계, 취소, 재시�
   const source=(await state()).decisions.find(d=>d.id===adopted.id);
   assert.equal(source.sourceEntryId,implemented.resultEntryId);
   assert.equal(source.sourceDeskId,task.id);
+});
+
+// Work-pattern review ("작업 방식"): a project with finished notebooks and a stubbed AI that answers on cue.
+const PATTERN_SHARED='변경한 파일과 테스트 이름을 알려 주세요.';
+
+async function patternServer(t,{completed=30,bigDecisions=0}={}) {
+  const root=await realpath(await mkdtemp(path.join(process.cwd(),'.desks-pattern-')));
+  const dbPath=path.join(root,'db'), folder=path.join(root,'project'), foreignFolder=path.join(root,'foreign');
+  await mkdir(folder);await mkdir(foreignFolder);
+  const seed=new Store(dbPath,'ko-KR');
+  const project=seed.createProject({folder});
+  const write=(deskId,prompt,extra={})=>{
+    const run=seed.submit({deskId,provider:'codex',purpose:'chat',prompt,requestId:randomUUID(),inputOrigin:'typed',...extra});
+    seed.claim();
+    const result=seed.finish(run.id,{text:'AI 답변: '+prompt}).resultEntryId;
+    return {result,entryId:seed.db.prepare("SELECT id FROM entries WHERE runId=? AND kind='request'").get(run.id).id};
+  };
+  const books=[];
+  for(let i=0;i<completed;i++){
+    const desk=seed.createTask({projectId:project.id,name:'공책 '+i});
+    const first=write(desk.id,'작업을 마치면 '+PATTERN_SHARED+' ('+i+')');
+    // The second request points at the first AI answer, so that answer reaches the material as context only.
+    if(i===0)write(desk.id,'이어서 진행해 주세요.',{refId:first.result});
+    seed.complete({deskId:desk.id});
+    books.push({deskId:desk.id,...first});
+  }
+  const other=seed.createProject({folder:foreignFolder});
+  const foreign=write(seed.createTask({projectId:other.id,name:'다른 프로젝트'}).id,'다른 프로젝트에서 쓴 글 '+PATTERN_SHARED).entryId;
+  const decision=seed.decide({projectId:project.id,text:'답변은 존대말로 한다'});
+  const withdrawn=seed.decide({projectId:project.id,text:'철회한 결정'});
+  seed.decide({projectId:project.id,id:withdrawn.id,withdraw:true});
+  // Long decisions: their full text must still reach the analysis without making the instruction too long.
+  const bigTexts=[];
+  for(let i=0;i<bigDecisions;i++){
+    const text='긴 결정 '+i+' '+'가'.repeat(4000);
+    seed.decide({projectId:project.id,text});
+    bigTexts.push(text);
+  }
+  seed.close();
+
+  const control={next:null,inputs:[],gates:[]};
+  const launch=()=>startDesks({port:0,dbPath,probe:async()=>({codex:{available:true},claude:{available:true}}),
+    classify:async options=>control.classify?.(options) ?? {purpose:'chat'},
+    execute:async options=>{
+      const materials=options.run.workPatternMaterials;
+      if(!materials)return control.execute?.(options) ?? {status:'completed',text:'일반 작업 결과'};
+      assert.equal(options.run.workPatternVersion,null);
+      const step=control.next;control.next=null;
+      const files={};
+      for(const name of await readdir(materials.dir))files[name]=await readFile(path.join(materials.dir,name),'utf8');
+      control.inputs.push({prompt:options.run.prompt,files,names:materials.files});
+      step.entered.resolve();
+      if(step.hold)await step.gate.promise;
+      const value=typeof step.result==='function' ? await step.result(options) : step.result;
+      if(typeof value==='string')return {status:'completed',text:value};
+      if(value.status)return value;
+      return {status:'completed',text:'```json\n'+JSON.stringify(value)+'\n```'};
+    }});
+  let app=await launch();
+  t.after(async()=>{
+    for(const gate of control.gates)gate.resolve();
+    await app.close();
+    await rm(root,{recursive:true,force:true,maxRetries:5});
+  });
+  const call=async(action,data)=>{
+    const res=await fetch(app.url+'/api/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+    const body=await res.json();
+    if(!res.ok)throw new Error(body.error);
+    return body.result;
+  };
+  const view=async()=>(await fetch(app.url+'/api/work-pattern?projectId='+project.id)).json();
+  let seen=null;
+  // Waits for the next analysis to end and returns the project's pattern view at that moment.
+  const settled=async()=>{
+    for(let i=0;i<400;i++){
+      const v=await view();
+      if(!v.analysis && v.outcome && v.outcome.token!==seen){seen=v.outcome.token;return v;}
+      await delay(25);
+    }
+    throw new Error('분석이 끝나지 않았어요.');
+  };
+  const arm=(result,hold=false)=>{
+    const step={result,hold,entered:Promise.withResolvers(),gate:Promise.withResolvers()};
+    control.next=step;control.gates.push(step.gate);
+    return {entered:step.entered.promise,release:()=>step.gate.resolve()};
+  };
+  const analyze=async(result,action='requestWorkPattern')=>{
+    const step=arm(result);
+    await call(action,{projectId:project.id,provider:'codex',expectedVersion:(await view()).status.latestVersion});
+    await step.entered;
+    return settled();
+  };
+  // A request written after the material was frozen.
+  const lateEntry=async label=>{
+    const task=await call('createTask',{projectId:project.id,name:'동결 이후 '+label});
+    await call('submit',{deskId:task.id,provider:'codex',purpose:'chat',prompt:'동결 뒤에 쓴 글. '+PATTERN_SHARED,requestId:randomUUID(),inputOrigin:'typed'});
+    const state=await (await fetch(app.url+'/api/state?deskId='+task.id)).json();
+    return state.entries.find(entry=>entry.deskId===task.id && entry.kind==='request').id;
+  };
+  const runsEnded=async deskId=>{
+    for(let i=0;i<400;i++){
+      const state=await (await fetch(app.url+'/api/state?deskId='+deskId)).json();
+      if(!state.runs.some(run=>run.deskId===deskId && ['queued','running'].includes(run.status)))return;
+      await delay(25);
+    }
+    throw new Error('실행이 끝나지 않았어요.');
+  };
+  const runStatus=async(deskId,runId)=>{
+    const state=await (await fetch(app.url+'/api/state?deskId='+deskId)).json();
+    return state.runs.find(run=>run.id===runId)?.status;
+  };
+  // Closes the server (the held analysis is let go first, as a real shutdown aborts it) and opens the same database again.
+  // `between` runs while the server is down, with the database free for a direct write.
+  const restart=async(between)=>{
+    for(const gate of control.gates)gate.resolve();
+    await app.close();
+    await between?.();
+    app=await launch();
+  };
+  return {project,dbPath,books,decision,withdrawn,foreign,bigTexts,control,call,view,settled,arm,analyze,lateEntry,runsEnded,runStatus,restart,
+    forget:token=>{seen=token;}};
+}
+
+test('작업 방식 적용: 저장한 판에서 선택한 문장만 최종 작업 프롬프트에 도착한다',async t=>{
+  const f=await patternServer(t);
+  const {pattern}=await f.analyze({items:[{text:PATTERN_SHARED,evidence:f.books.slice(0,3).map(({entryId})=>({entryId,quote:PATTERN_SHARED}))}]});
+  const unused='화면을 열어 버튼 높이를 맞춰 주세요.';
+  await f.call('editWorkPattern',{projectId:f.project.id,expectedVersion:pattern.version,items:[...pattern.items,{text:unused}]});
+  const {pattern:edited}=await f.view();
+  const chosen=edited.items[0].id;
+  const fixture=path.join(path.dirname(f.dbPath),'capture.mjs'), log=path.join(path.dirname(f.dbPath),'input.jsonl');
+  const sessionId=randomUUID();
+  await writeFile(fixture,`
+    import {appendFileSync} from 'node:fs';
+    let prompt='';for await(const chunk of process.stdin)prompt+=chunk;
+    appendFileSync(process.argv[2],JSON.stringify(prompt)+'\\n');
+    console.log(JSON.stringify({type:'thread.started',thread_id:'${sessionId}'}));
+    const mode=process.argv[3];
+    if(mode==='입력 거부'){
+      console.log(JSON.stringify({type:'turn.failed',error:{message:'입력 거부'}}));
+      process.exit(1);
+    }
+    const result=mode==='결정이 필요한 작업'
+      ? {status:'decision',text:'결정을 기다립니다.',question:'어느 쪽인가요?',options:['첫 번째','두 번째']}
+      : {status:'completed',text:'완료',question:'',options:[]};
+    console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:mode==='응답 형식 오류' ? 'invalid result' : JSON.stringify(result)}}));
+  `);
+  let directChecks=0;
+  f.control.classify=({run,workPatternCandidates,patternOnly})=>{
+    if(patternOnly){
+      directChecks++;
+      throw new Error('항목 선별 모델을 사용할 수 없어요.');
+    }
+    const selected=workPatternCandidates?.some(item=>item.id===chosen) ? [chosen] : [];
+    return {purpose:'chat',workPatternIds:run.prompt==='서버 원인 조사' ? [] : run.prompt==='잘못된 선택' ? ['unknown'] : selected};
+  };
+  f.control.execute=options=>executeRun({...options,onControl:undefined,command:[process.execPath,fixture,log,options.run.prompt]});
+  const task=await f.call('createTask',{projectId:f.project.id,name:'새 지시'});
+  const send=async(prompt,extra={},expected='completed')=>{
+    const run=await f.call('submit',{deskId:task.id,provider:'codex',purpose:'auto',prompt,requestId:randomUUID(),...extra});
+    await f.runsEnded(task.id);
+    assert.equal(await f.runStatus(task.id,run.id),expected);
+    return run;
+  };
+  const applied=await send('변경 보고를 정리해 주세요.');
+  const unmatched=await send('서버 원인 조사');
+  const invalid=await send('잘못된 선택');
+  const off=await send('명시적 해제',{workPatternVersion:null});
+  const direct=await send('명시적인 작업 종류',{purpose:'chat'});
+  assert.equal(directChecks,1);
+  const delivered=(await readFile(log,'utf8')).trim().split('\n').map(JSON.parse);
+  assert.ok(delivered[0]?.includes('- '+PATTERN_SHARED));
+  assert.ok(!delivered[0].includes(unused));
+  for(const prompt of delivered.slice(1))assert.match(prompt,/이번 실행에는 적용하지 않는다\(해제\)/);
+  const asking=await send('결정이 필요한 작업',{},'question');
+  const questions=new DatabaseSync(f.dbPath,{readOnly:true});
+  let questionId;
+  try{questionId=questions.prepare('SELECT id FROM questions WHERE runId=?').get(asking.id).id;}finally{questions.close();}
+  const answer=await f.call('answer',{questionId,text:'첫 번째'});
+  await f.runsEnded(task.id);
+  assert.equal(await f.runStatus(task.id,answer.id),'completed');
+  assert.equal(directChecks,1,'같은 작업의 답변은 다시 선별하지 않아요');
+  assert.match((await readFile(log,'utf8')).trim().split('\n').map(JSON.parse).at(-1),new RegExp(PATTERN_SHARED));
+  const rejected=await send('입력 거부',{},'failed');
+  const invalidResult=await send('응답 형식 오류',{},'failed');
+  const db=new DatabaseSync(f.dbPath,{readOnly:true});
+  try{
+    const selection=id=>JSON.parse(db.prepare('SELECT workPatternSelection FROM runs WHERE id=?').get(id).workPatternSelection);
+    assert.deepEqual(selection(applied.id),{ids:[chosen],failed:false});
+    assert.deepEqual(selection(unmatched.id),{ids:[],failed:false});
+    assert.deepEqual(selection(invalid.id),{ids:[],failed:true});
+    assert.equal(selection(off.id),null);
+    assert.deepEqual(selection(direct.id),{ids:[],failed:true});
+    const sent=id=>JSON.parse(db.prepare('SELECT workPatternSent FROM runs WHERE id=?').get(id).workPatternSent);
+    for(const run of [applied,asking,answer,invalidResult])assert.deepEqual(sent(run.id),[PATTERN_SHARED]);
+    for(const run of [unmatched,invalid,off,direct,rejected])assert.equal(sent(run.id),null);
+  }finally{db.close();}
+});
+
+test('작업 방식 근거: 유효한 근거만 판에 올리고, 결정과 겹치거나 공책이 모자란 항목은 뺀다',async t=>{
+  // Below the threshold the request is refused and nothing is locked or run.
+  const short=await patternServer(t,{completed:29});
+  assert.equal((await short.view()).status.completed,29);
+  await assert.rejects(short.call('requestWorkPattern',{projectId:short.project.id,provider:'codex'}),/완료한 작업/);
+  assert.equal(short.control.inputs.length,0);
+  assert.equal((await short.view()).status.editLocked,false);
+
+  const f=await patternServer(t);
+  const {project,books,decision,withdrawn,foreign}=f;
+  const quoted=(id,quote=PATTERN_SHARED)=>({entryId:id,quote});
+  const three=books.slice(0,3).map(book=>quoted(book.entryId));
+
+  // A running analysis locks the project; nothing else can start until it ends.
+  const hold=f.arm({items:[]},true);
+  const started=await f.call('requestWorkPattern',{projectId:project.id,provider:'codex'});
+  assert.equal(started.analysis.mode,'initial');
+  assert.equal(started.status.editLocked,true);
+  await hold.entered;
+  await assert.rejects(f.call('requestWorkPattern',{projectId:project.id,provider:'codex'}),/이미 진행 중/);
+  hold.release();
+  let done=await f.settled();
+  // No candidate at all: not enough material. The board stays empty.
+  assert.equal(done.outcome.kind,'insufficient');
+  assert.equal(done.pattern,null);
+  assert.equal(done.status.editLocked,false);
+
+  // Every quote is wrong: another project, written after the freeze, context only, not in the text, unknown ID.
+  done=await f.analyze(async()=>{
+    const late=await f.lateEntry('b');
+    return {items:[{text:'근거가 모두 어긋난 항목',overlapDecisionId:null,
+      evidence:[quoted(foreign),quoted(late),quoted(books[0].result),quoted(books[1].entryId,'원문에 없는 문장입니다'),quoted('no-such-entry')]}]};
+  });
+  assert.equal(done.outcome.kind,'failed');
+  assert.equal(done.outcome.reason,'verification');
+  assert.equal(done.pattern,null);
+  assert.equal(done.status.editLocked,false);
+
+  // Valid quotes from only two notebooks: left out, and with nothing else to register the review is short of material.
+  done=await f.analyze({items:[{text:'두 공책에서만 나온 판단',evidence:[...three.slice(0,2),quoted(foreign)]}]});
+  assert.equal(done.outcome.kind,'insufficient');
+  assert.deepEqual(done.outcome.excluded.map(item=>[item.reason,item.notebooks]),[['notebooks',2]]);
+  assert.equal(done.pattern,null);
+
+  // Only decision overlaps: nothing is registered, and each result names the decision and its version.
+  done=await f.analyze({items:[
+    {text:'존대말로 답한다',evidence:three,overlapDecisionId:decision.id},
+    {text:'답변은  존대말로 한다',evidence:three,overlapDecisionId:null}]});
+  assert.equal(done.outcome.kind,'overlap');
+  assert.deepEqual(done.outcome.overlaps.map(item=>[item.decisionId,item.decisionVersion]),[[decision.id,decision.version],[decision.id,decision.version]]);
+  assert.equal(done.pattern,null);
+
+  // A mixed answer registers only what holds up.
+  const spaced=quoted(books[0].entryId,'변경한   파일과\n테스트 이름을 알려 주세요.');
+  done=await f.analyze(async()=>{
+    const late=await f.lateEntry('e');
+    return {items:[
+      {text:'작업을 마치면 변경한 파일과 테스트 이름을 알린다',overlapDecisionId:null,
+        evidence:[spaced,quoted(books[1].entryId),quoted(books[2].entryId),quoted(books[2].entryId),quoted(late),quoted(foreign),quoted(books[0].result),quoted(books[3].entryId,'없는 인용')]},
+      {text:'존대말로 답한다',evidence:three,overlapDecisionId:decision.id},
+      {text:'두 공책에서만 나온 판단',evidence:three.slice(0,2)},
+      {text:'철회한 결정을 가리켜도 근거가 충분하면 등록한다',evidence:books.slice(3,6).map(book=>quoted(book.entryId)),overlapDecisionId:withdrawn.id}]};
+  });
+  assert.equal(done.outcome.kind,'registered');
+  assert.equal(done.outcome.version,1);
+  assert.deepEqual(done.outcome.overlaps,[{text:'존대말로 답한다',decisionId:decision.id,decisionVersion:decision.version}]);
+  assert.deepEqual(done.outcome.excluded.map(item=>item.text),['두 공책에서만 나온 판단']);
+  assert.equal(done.pattern.version,1);
+  assert.equal(done.pattern.source,'initial');
+  assert.deepEqual(done.pattern.items.map(item=>item.text),['작업을 마치면 변경한 파일과 테스트 이름을 알린다','철회한 결정을 가리켜도 근거가 충분하면 등록한다']);
+  const [first,second]=done.pattern.items;
+  assert.deepEqual(first.evidence.map(e=>e.entryId),books.slice(0,3).map(book=>book.entryId));
+  assert.deepEqual(first.evidence.map(e=>e.deskId),books.slice(0,3).map(book=>book.deskId));
+  assert.equal(first.evidence[0].quote,spaced.quote);
+  assert.deepEqual(second.evidence.map(e=>e.entryId),books.slice(3,6).map(book=>book.entryId));
+  assert.equal(done.status.latestVersion,1);
+  assert.equal(done.status.editLocked,false);
+  assert.equal(done.status.completed,30,'분석용 공책과 새 공책은 완료 건수에 들지 않아요');
+  const sent=f.control.inputs.at(-1);
+  assert.ok(sent.files['decisions.json'].includes(decision.id),'유효한 결정은 분석 자료에 담겨요');
+  assert.ok(!sent.files['decisions.json'].includes(withdrawn.id),'철회한 결정은 담기지 않아요');
+  assert.ok(!sent.prompt.includes('존대말'),'결정 전문은 지시에 붙이지 않아요');
+  await assert.rejects(f.call('requestWorkPattern',{projectId:project.id,provider:'codex'}),/이미 등록된/);
+
+  // A candidate that repeats a decision but has fewer than three notebooks is left out for lack of evidence, not as an overlap.
+  const g=await patternServer(t);
+  done=await g.analyze({items:[{text:'존대말로 답한다',evidence:g.books.slice(0,2).map(book=>quoted(book.entryId)),overlapDecisionId:g.decision.id}]});
+  assert.equal(done.outcome.kind,'insufficient');
+  assert.deepEqual(done.outcome.excluded.map(item=>[item.reason,item.notebooks]),[['notebooks',2]]);
+  assert.deepEqual(done.outcome.overlaps,[]);
+
+  // Fifty long decisions still reach the analysis in full: the request is not blocked by the instruction length.
+  const h=await patternServer(t,{bigDecisions:50});
+  done=await h.analyze({items:[]});
+  assert.equal(done.outcome.kind,'insufficient');
+  const input=h.control.inputs.at(-1);
+  assert.ok(input.prompt.length<20_000);
+  const decisions=JSON.parse(input.files['decisions.json']);
+  for(const text of h.bigTexts)assert.ok(decisions.some(item=>item.text===text));
+});
+
+test('작업 방식 재측정: 성공할 때만 판 전체를 바꾸고, 실패·중지는 기존 판을 지키며, 수정은 사용자 판이 된다',async t=>{
+  const f=await patternServer(t);
+  const {project,books}=f;
+  const evidence=from=>books.slice(from,from+3).map(book=>({entryId:book.entryId,quote:PATTERN_SHARED}));
+  const remeasure=(result)=>f.analyze(result,'remeasureWorkPattern');
+  await assert.rejects(f.call('remeasureWorkPattern',{projectId:project.id,provider:'codex'}),/다시 측정할 작업 방식이 아직 없어요/);
+  await assert.rejects(f.call('editWorkPattern',{projectId:project.id,items:[]}),/고칠 작업 방식/);
+
+  let view=await f.analyze({items:[{text:'첫 판의 판단 문장',evidence:evidence(0)},{text:'첫 판의 두 번째 문장',evidence:evidence(3)}]});
+  assert.equal(view.pattern.version,1);
+
+  // Success replaces every item. Existing patterns never reach the AI.
+  const newer={text:'재측정으로 찾은 판단 문장',evidence:evidence(6)};
+  view=await remeasure({items:[newer]});
+  assert.equal(view.outcome.kind,'registered');
+  assert.equal(view.outcome.mode,'remeasure');
+  assert.equal(view.pattern.version,2);
+  assert.equal(view.pattern.source,'remeasure');
+  assert.deepEqual(view.pattern.items.map(item=>item.text),[newer.text]);
+  const sent=JSON.stringify(f.control.inputs.at(-1));
+  assert.ok(!sent.includes('첫 판의 판단 문장') && !sent.includes('첫 판의 두 번째 문장'),'기존 패턴은 재측정 입력에 없어요');
+
+  // Run failure, no candidate, bad evidence and an unreadable answer all keep version 2 and release the lock.
+  const failures=[
+    ['실행 실패',{status:'failed',text:'CLI 오류'},'failed','run'],
+    ['자료 부족',{items:[]},'insufficient',undefined],
+    ['검증 실패',{items:[{text:'가짜 근거',evidence:[{entryId:'x',quote:'y'}]}]},'failed','verification'],
+    ['형식 오류','JSON이 아닌 답변','failed','verification']];
+  for(const [label,result,kind,reason] of failures){
+    view=await remeasure(result);
+    assert.equal(view.outcome.kind,kind,label);
+    assert.equal(view.outcome.reason,reason,label);
+    assert.equal(view.pattern.version,2,label);
+    assert.deepEqual(view.pattern.items.map(item=>item.text),[newer.text],label);
+    assert.equal(view.status.editLocked,false,label);
+  }
+
+  // While it runs, edits are refused. Stopping reopens them and drops the answer that arrives afterwards.
+  const step=f.arm(()=>({items:[{text:'중지 뒤에 도착한 판단',evidence:evidence(9)}]}),true);
+  const started=await f.call('remeasureWorkPattern',{projectId:project.id,provider:'codex',expectedVersion:view.pattern.version});
+  await step.entered;
+  assert.equal(started.analysis.mode,'remeasure');
+  assert.equal(started.status.editLocked,true);
+  await assert.rejects(f.call('editWorkPattern',{projectId:project.id,items:[{id:view.pattern.items[0].id,text:'수정'}]}),/분석하는 동안/);
+  await assert.rejects(f.call('stopWorkPattern',{projectId:project.id,runId:'older-run'}),/최신 판/);
+  const stopped=await f.call('stopWorkPattern',{projectId:project.id,runId:started.analysis.runId});
+  f.forget(stopped.outcome.token);
+  assert.equal(stopped.analysis,null);
+  assert.equal(stopped.outcome.kind,'stopped');
+  assert.equal(stopped.status.editLocked,false);
+  step.release();
+  await f.runsEnded(stopped.outcome.deskId);
+  view=await f.view();
+  assert.equal(view.pattern.version,2,'중지 뒤 늦게 온 결과는 저장하지 않아요');
+  assert.equal(view.outcome.kind,'stopped');
+  assert.equal(await f.runStatus(stopped.outcome.deskId,started.analysis.runId),'cancelled','늦은 응답이 공책의 중지 상태를 바꾸지 않아요');
+  await assert.rejects(f.call('stopWorkPattern',{projectId:project.id}),/중지할 작업 방식 분석이 없어요/);
+
+  // Cancelling the run from the analysis notebook is the same as stopping.
+  const second=f.arm(()=>({items:[{text:'공책에서 취소한 뒤 도착한 판단',evidence:evidence(9)}]}),true);
+  const running=await f.call('remeasureWorkPattern',{projectId:project.id,provider:'codex',expectedVersion:view.pattern.version});
+  await second.entered;
+  await f.call('cancel',{runId:running.analysis.runId});
+  view=await f.view();
+  f.forget(view.outcome.token);
+  assert.equal(view.analysis,null);
+  assert.equal(view.outcome.kind,'stopped');
+  assert.equal(view.status.editLocked,false);
+  second.release();
+  await f.runsEnded(running.analysis.deskId);
+  view=await f.view();
+  assert.equal(view.pattern.version,2,'공책에서 취소한 뒤 도착한 결과도 저장하지 않아요');
+  assert.equal(view.outcome.kind,'stopped');
+  assert.equal(await f.runStatus(running.analysis.deskId,running.analysis.runId),'cancelled');
+
+  // A shutdown in the middle of a re-measure leaves the board alone and records the cut-off analysis.
+  const third=f.arm({items:[{text:'종료 때문에 끊긴 판단',evidence:evidence(9)}]},true);
+  const cut=await f.call('remeasureWorkPattern',{projectId:project.id,provider:'codex',expectedVersion:view.pattern.version});
+  await third.entered;
+  await f.restart();
+  view=await f.view();
+  assert.equal(view.analysis,null);
+  assert.equal(view.pattern.version,2);
+  assert.equal(view.status.editLocked,false);
+  assert.equal(view.outcome.kind,'stopped');
+  assert.equal(view.outcome.reason,'shutdown');
+  assert.equal(view.outcome.runId,cut.analysis.runId);
+  assert.equal(view.outcome.deskId,cut.analysis.deskId);
+  f.forget(view.outcome.token);
+
+  // A re-measure still waiting in the queue when the server stops is cancelled, not started later as ordinary work.
+  let queued;
+  const before=f.control.inputs.length;
+  await f.restart(async()=>{
+    const seed=new Store(f.dbPath,'ko-KR');
+    try{
+      const token=randomUUID();
+      seed.lockWorkPattern({projectId:project.id,token});
+      const desk=seed.createWorkPatternAnalysis({projectId:project.id,provider:'codex',prompt:'대기 중이던 분석',token});
+      queued={deskId:desk.id,runId:seed.db.prepare('SELECT id FROM runs WHERE deskId=?').get(desk.id).id};
+    }finally{seed.close();}
+  });
+  await f.runsEnded(queued.deskId);
+  view=await f.view();
+  f.forget(view.outcome.token);
+  assert.equal(view.outcome.kind,'stopped');
+  assert.equal(view.outcome.reason,'shutdown');
+  assert.equal(view.outcome.runId,queued.runId);
+  assert.equal(view.outcome.deskId,queued.deskId);
+  assert.equal(view.pattern.version,2);
+  assert.equal(view.status.editLocked,false);
+  assert.equal(await f.runStatus(queued.deskId,queued.runId),'cancelled','대기열에 있던 분석은 취소돼요');
+  assert.equal(f.control.inputs.length,before,'취소한 분석은 다시 실행되지 않아요');
+
+  // A large board can be edited by reference: quotes left out are kept from the current version.
+  const [current]=view.pattern.items;
+  const padded=await f.call('editWorkPattern',{projectId:project.id,expectedVersion:view.pattern.version,padding:'x'.repeat(600*1024),
+    items:[{id:current.id,text:'인용을 다시 보내지 않고 고친 문장',evidence:current.evidence.map(e=>({entryId:e.entryId}))}]});
+  assert.equal(padded.pattern.version,3);
+  assert.equal(padded.pattern.source,'user');
+  assert.deepEqual(padded.pattern.items[0].evidence.map(e=>[e.entryId,e.quote]),current.evidence.map(e=>[e.entryId,e.quote]));
+  view=padded;
+
+  // A user edit is a new version of its own. Quotes already on the board stay; invented ones are dropped.
+  const [kept]=view.pattern.items;
+  const edited=await f.call('editWorkPattern',{projectId:project.id,expectedVersion:view.pattern.version,items:[
+    {id:kept.id,text:'사용자가 고친 문장',evidence:[...kept.evidence,{entryId:books[12].entryId,quote:PATTERN_SHARED}]},
+    {text:'사용자가 새로 쓴 문장',evidence:[{entryId:books[13].entryId,quote:'꾸며낸 인용'}]}]});
+  assert.equal(edited.pattern.version,4);
+  assert.equal(edited.pattern.source,'user');
+  assert.deepEqual(edited.pattern.items.map(item=>item.text),['사용자가 고친 문장','사용자가 새로 쓴 문장']);
+  assert.deepEqual(edited.pattern.items[0].evidence.map(e=>e.entryId),kept.evidence.map(e=>e.entryId));
+  assert.deepEqual(edited.pattern.items[1].evidence,[]);
+  for(const expectedVersion of [undefined,view.pattern.version]){
+    await assert.rejects(f.call('editWorkPattern',{projectId:project.id,expectedVersion,items:[]}),/최신 판/);
+    await assert.rejects(f.call('remeasureWorkPattern',{projectId:project.id,expectedVersion,provider:'codex'}),/최신 판/);
+  }
+  assert.deepEqual((await f.view()).pattern,edited.pattern);
+
+  // Another re-measure after the edit replaces the user's version too, without ever seeing it.
+  view=await remeasure({items:[{text:'최종 재측정 문장',evidence:evidence(15)}]});
+  assert.equal(view.pattern.version,5);
+  assert.equal(view.pattern.source,'remeasure');
+  assert.ok(!JSON.stringify(f.control.inputs.at(-1)).includes('사용자가 고친 문장'));
 });

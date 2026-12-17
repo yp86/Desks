@@ -4,9 +4,9 @@ import path from 'node:path';
 import {tmpdir} from 'node:os';
 import {mkdir,mkdtemp,rename,rm,writeFile,readFile,realpath} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
-import {Store} from '../store.mjs';
-import {git} from '../build-files.mjs';
-import {connectRepository,createWorktree,repositoryOptions,verifyRepository} from '../repositories.mjs';
+import {Store} from './fixtures/store.mjs';
+import {git} from './fixtures/build-files.mjs';
+import {connectRepository,createWorktree,repositoryOptions,verifyRepository} from './fixtures/repositories.mjs';
 
 async function setup(t){
   const dir=await mkdtemp(path.join(tmpdir(),'desks-repository-'));
@@ -36,18 +36,17 @@ test('새 worktree는 선택한 커밋에서 시작하고 재시도와 동시 �
   assert.equal((await createWorktree(store,input)).id,repo.id);
   assert.equal(repo.branch,'feature/stats');
   assert.equal(repo.commit,options.head);
-  assert.equal(verifyRepository(repo),await realpath(input.folder));
+  assert.equal(await verifyRepository(repo),await realpath(input.folder));
   assert.equal(await readFile(path.join(input.folder,'stats.txt'),'utf8'),'old');
   assert.equal(await readFile(path.join(base,'stats.txt'),'utf8'),'unsaved');
 });
 
 test('등록 저장이 실패한 뒤 동일한 생성 요청은 기존 worktree를 등록한다',async t=>{
   const {store,input}=await setup(t);
-  const finish=store.finishRepository.bind(store);
-  store.finishRepository=()=>{throw new Error('simulated DB failure');};
+  store.db.exec("CREATE TRIGGER fail_register BEFORE UPDATE OF status ON repositories WHEN NEW.status='active' BEGIN SELECT RAISE(ABORT,'simulated DB failure'); END");
   await assert.rejects(createWorktree(store,input),/DB failure/);
   assert.equal(store.repositoryByRequest(input.projectId,input.requestId).status,'pending');
-  store.finishRepository=finish;
+  store.db.exec('DROP TRIGGER fail_register');
   assert.equal((await createWorktree(store,{...input,requestId:randomUUID()})).status,'active');
   assert.equal((await createWorktree(store,input)).status,'active');
 });
@@ -68,7 +67,7 @@ test('기존 브랜치·체크아웃·worktree 타입·실제 경로를 검증�
   await mkdir(nested);
   await assert.rejects(connectRepository(store,{...link,folder:nested}),/루트/);
   const connected=await connectRepository(store,link);
-  assert.equal(verifyRepository(connected),await realpath(other));
+  assert.equal(await verifyRepository(connected),await realpath(other));
   const options=await repositoryOptions(other);
   assert.ok(options.branches.some(b=>b.remote && b.name==='origin/main' && b.commit===options.head));
   const linked=path.join(dir,'external-worktree');
@@ -76,8 +75,8 @@ test('기존 브랜치·체크아웃·worktree 타입·실제 경로를 검증�
   assert.equal((await connectRepository(store,{...link,alias:'7',folder:linked,type:'worktree'})).branch,'another');
   await rename(other,other+'-backup');
   await git(dir,['clone','-q','--no-local',base,other]);
-  assert.throws(()=>verifyRepository(connected),/교체/);
-  assert.throws(()=>verifyRepository(connected,'en'),/missing or has been replaced/);
+  await assert.rejects(verifyRepository(connected),/교체/);
+  await assert.rejects(verifyRepository(connected,'en'),/missing or has been replaced/);
 });
 
 test('폴더 충돌과 중복 별명은 기본 파일과 무관한 브랜치를 변경하지 않는다',async t=>{
